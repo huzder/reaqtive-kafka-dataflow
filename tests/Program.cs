@@ -1,4 +1,5 @@
 using KafkaDataflow;
+using Reaqtive;
 
 var a = new GroupConfig("worker", 2, 3, "all", []);
 var b = new GroupConfig("audit", 0, 0, "all", []);
@@ -111,4 +112,95 @@ Check("one trace includes Saga publications, finite retry and DLQ", () =>
     Require(run.Logs.SelectMany(l => l).Any(e => e.Cause == "retry" && e.Attempt == 2));
     Require(!run.Logs.SelectMany(l => l).Any(e => e.Attempt > 2));
 });
+Check("external streams share topology, seeded partition offsets and ordered stage traces", () =>
+{
+    using var settings = new SimpleSubject<KafkaSettings>();
+    using var messages = new SimpleSubject<Message>();
+    var input = settings.Select(value => (KafkaInput)value)
+        .Merge(messages.Select(value => (KafkaInput)new IncomingMessage(value)));
+
+    var trace = new List<TraceEvent>();
+    var producer = new RecordingObserver<TraceEvent>(trace.Add);
+    var log = new RecordingObserver<TraceEvent>(trace.Add);
+    var frames = new RecordingObserver<Frame>();
+    using var model = new KafkaModel(input, new(Settings: producer, Producer: producer, Log: log, Frames: frames));
+    var policy = new KafkaPolicy(2, 10, 0, 1, 0, "identity", "plain", 0, 0, 0);
+    settings.OnNext(new KafkaSettings.Initialize(2, [new("worker", "all")], policy,
+        [new(0, new("A", 1, 0))]));
+    settings.OnNext(new KafkaSettings.BeginTick(0));
+    settings.OnNext(new KafkaSettings.Membership(0, 1, Initial: true));
+    settings.OnNext(new KafkaSettings.RestoreOffset(0, 0, 1));
+    messages.OnNext(new("A", 2, 0));
+    settings.OnNext(new KafkaSettings.EndTick());
+    Require(frames.Values[0].Buffered == 1);
+    Require(frames.Values[0].Groups[0].Cursors[0].CommittedOffset == 1);
+
+    settings.OnNext(new KafkaSettings.BeginTick(1));
+    settings.OnNext(new KafkaSettings.GrowPartitions(3));
+    settings.OnNext(new KafkaSettings.Membership(0, 1));
+    settings.OnNext(new KafkaSettings.ChangePolicy(policy with { Batch = 1 }));
+    messages.OnNext(new("A", 3, 1));
+    messages.OnCompleted();
+    Require(producer.Completed == 0 && log.Completed == 0 && frames.Completed == 0);
+    settings.OnNext(new KafkaSettings.EndTick());
+    settings.OnCompleted();
+
+    Require(frames.Values.Select(frame => frame.Time).SequenceEqual([0, 1]));
+    Require(log.Values.Select(e => (e.Entry!.Partition, e.Entry.Offset, e.Entry.Operation))
+        .SequenceEqual([(0, 0, 1), (2, 0, 2), (2, 1, 3)]));
+    Require(trace.Select(e => e.Kind).SequenceEqual(
+        ["publish", "restore", "input", "setup", "config", "input", "flush", "publish", "publish"]));
+    Require(producer.Completed == 1 && log.Completed == 1 && frames.Completed == 1);
+    settings.OnNext(new KafkaSettings.BeginTick(2));
+    Require(frames.Values.Count == 2);
+});
+Check("settings completion leaves the message stream active until it completes", () =>
+{
+    using var settings = new SimpleSubject<KafkaSettings>();
+    using var messages = new SimpleSubject<Message>();
+    var log = new RecordingObserver<TraceEvent>();
+    using var model = new KafkaModel(settings.Select(value => (KafkaInput)value)
+        .Merge(messages.Select(value => (KafkaInput)new IncomingMessage(value))), new(Log: log));
+
+    settings.OnNext(new KafkaSettings.Initialize(1, [], new(1, 0, 0, 1, 0, "identity", "plain", 0, 0, 0)));
+    settings.OnNext(new KafkaSettings.BeginTick(0));
+    settings.OnCompleted();
+    Require(log.Completed == 0);
+    messages.OnNext(new("A", 1, 0));
+    messages.OnCompleted();
+    Require(log.Values.Single().Entry?.Key == "A" && log.Completed == 1);
+});
+Check("input error reaches each observer once and detaches the other input", () =>
+{
+    using var settings = new SimpleSubject<KafkaSettings>();
+    using var messages = new SimpleSubject<Message>();
+    var trace = new RecordingObserver<TraceEvent>();
+    var frames = new RecordingObserver<Frame>();
+    using var model = new KafkaModel(settings.Select(value => (KafkaInput)value)
+        .Merge(messages.Select(value => (KafkaInput)new IncomingMessage(value))),
+        new(Settings: trace, Log: trace, Frames: frames));
+
+    var failure = new InvalidOperationException("source failed");
+    messages.OnError(failure);
+    settings.OnNext(new KafkaSettings.BeginTick(0));
+    settings.OnCompleted();
+    Require(trace.Errors.SequenceEqual([failure]) && frames.Errors.SequenceEqual([failure]));
+    Require(trace.Completed == 0 && frames.Completed == 0);
+});
 Console.WriteLine($"Verified {count} scenarios.");
+
+sealed class RecordingObserver<T>(Action<T>? record = null) : IObserver<T>
+{
+    public List<T> Values { get; } = [];
+    public List<Exception> Errors { get; } = [];
+    public int Completed { get; private set; }
+
+    public void OnNext(T value)
+    {
+        Values.Add(value);
+        record?.Invoke(value);
+    }
+
+    public void OnError(Exception error) => Errors.Add(error);
+    public void OnCompleted() => Completed++;
+}
