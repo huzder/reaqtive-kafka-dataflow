@@ -1,0 +1,45 @@
+<section>
+    <div class="heading">
+        <h2>Проблемы обработки потока</h2>
+        <button type="button" class="primary" @onclick="() => OpenTrace.InvokeAsync(result.Trace)">Загрузить в симулятор</button>
+    </div>
+    <label>Типовая проблема
+        <select @bind="problem" @bind:after="Compare">
+            @foreach (var item in Enum.GetValues<StreamProblem>())
+            {
+                <option value="@item">@StreamExperiments.Title(item)</option>
+            }
+        </select>
+    </label>
+    <p>@result.Change</p>
+    <svg viewBox="0 0 800 180" role="img" aria-label="@result.Axis">
+        <g><text x="12" y="18">@result.Axis</text></g>
+        <polyline points="@Points(result.Before)" fill="none" stroke="#ffbf7e" stroke-width="2" />
+        <polyline points="@Points(result.After)" fill="none" stroke="#8fbeff" stroke-width="2" />
+    </svg>
+    <div class="table-scroll">
+        <table>
+            <thead><tr><th>Метрика</th><th>До</th><th>После</th></tr></thead>
+            <tbody>
+                @foreach (var entry in result.Metrics)
+                {
+                    <tr><td>@entry.Name</td><td>@entry.Before</td><td>@entry.After</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@code {
+    [Parameter] public EventCallback<ExperimentTrace> OpenTrace { get; set; }
+
+    private StreamProblem problem;
+    private StreamComparison result = null!;
+    protected override void OnInitialized() => Compare();
+    private void Compare() => result = StreamExperiments.Compare(problem);
+    private string Points(int[] values)
+    {
+        var peak = Math.Max(1, Math.Max(result.Before.Max(), result.After.Max()));
+        return string.Join(' ', values.Select((value, i) => $"{15 + 770 * i / (values.Length - 1)},{164 - 137 * value / peak}"));
+    }
+}

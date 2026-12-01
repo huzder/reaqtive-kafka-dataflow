@@ -1,0 +1,65 @@
+@if (State.View is Perspective.Dataflow or Perspective.Ordering)
+{
+    var lanes = Lanes;
+    var height = Math.Max(80, lanes.Length * 25 + 22);
+    <svg viewBox="0 0 800 @height" role="img" aria-label="Временная диаграмма consumers">
+        <line x1="@X(State.Tick)" x2="@X(State.Tick)" y1="10" y2="@height" stroke="#fff" opacity=".7" pointer-events="none" />
+        @for (var i = 0; i < lanes.Length; i++)
+        {
+            var item = lanes[i];
+            var y = i * 25 + 20;
+            <g><text x="5" y="@(y + 11)">@($"C{item}")</text></g>
+            @foreach (var job in State.Run.Deliveries.Where(d => d.Group == State.Group && d.Consumer == item))
+            {
+                <rect x="@X(job.Start)" y="@y" width="@Math.Max(2, X(Math.Min(job.Interrupted ?? job.End, KafkaModel.End)) - X(job.Start))"
+                      height="17" rx="3" fill="@Color(job)" opacity="@(job.Start <= State.Tick ? "1" : ".45")"
+                      @onclick="() => Selected.InvokeAsync(job.Entry.Id)">
+                    <title>@($"{job.Entry.Key} · P{job.Entry.Partition}@{job.Entry.Offset} · {job.Start * KafkaModel.TickMs} мс")</title>
+                </rect>
+            }
+        }
+    </svg>
+}
+else
+{
+    <svg viewBox="0 0 800 180" role="img" aria-label="Динамика метрик">
+        @foreach (var item in Series)
+        {
+            <polyline points="@Points(item.Value)" fill="none" stroke="@item.Color" stroke-width="2" />
+        }
+        <line x1="@X(State.Tick)" x2="@X(State.Tick)" y1="10" y2="165" stroke="#fff" opacity=".7" />
+    </svg>
+    <div class="metrics">
+        @foreach (var item in Series)
+        {
+            <span><strong style="color:@item.LabelColor">@item.Name</strong> @item.Value(State.Run.Frames[State.Tick])</span>
+        }
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired] public WorkbenchState State { get; set; } = null!;
+    [Parameter] public EventCallback<int> Selected { get; set; }
+
+    private int[] Lanes => State.Run.Deliveries.Where(d => d.Group == State.Group).Select(d => d.Consumer).Distinct().Order().ToArray();
+    private static int X(int tick) => 38 + tick * 750 / KafkaModel.End;
+    private static readonly string[] KeyColors = ["#90c6ff", "#f9c479", "#8fdac0", "#c6acff"];
+    private string Color(Delivery job) => State.View == Perspective.Ordering
+        ? KeyColors[KafkaModel.Route(job.Entry.Key, 4)]
+        : job.Interrupted is not null ? "#f08f97" : job.Replay ? "#c6acff" : "#90c6ff";
+
+    private (string Name, string Color, string LabelColor, Func<Frame, int> Value)[] Series =>
+        State.View == Perspective.Lag
+            ? [("Lag", "#90c6ff", "#154d82", f => f.Groups[State.Group].Lag),
+                ("Backlog", "#f9c479", "#78410c", f => f.Groups[State.Group].Backlog),
+                ("Окно replay", "#c6acff", "#624697", f => f.Groups[State.Group].Window)]
+            : [("Фазы", "#90c6ff", "#154d82", f => f.PhasePublished),
+                ("Retry", "#f9c479", "#78410c", f => f.Retry),
+                ("DLQ", "#f08f97", "#92283a", f => f.Dlq)];
+
+    private string Points(Func<Frame, int> value)
+    {
+        var max = Math.Max(1, Series.Max(item => State.Run.Frames.Max(item.Value)));
+        return string.Join(' ', State.Run.Frames.Select(frame => $"{X(frame.Time)},{164 - 146 * value(frame) / max}"));
+    }
+}

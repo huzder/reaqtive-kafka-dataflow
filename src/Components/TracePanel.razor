@@ -1,0 +1,42 @@
+<section>
+    <div class="heading">
+        <h2>@Trace.Title</h2>
+        <button type="button" @onclick="Closed">Обычный симулятор</button>
+    </div>
+    <label>Время эксперимента <output>@Tick мс</output>
+        <input type="range" aria-label="Время эксперимента" min="0" max="@Trace.Duration" value="@Tick"
+               @oninput="e => TickChanged.InvokeAsync(int.Parse((string)e.Value!))" />
+    </label>
+    @if (Trace.Intervals is { Count: > 0 } intervals)
+    {
+        <ExperimentChart Intervals="intervals" Duration="Trace.Duration" Time="Tick" Seek="TickChanged" />
+    }
+    <label>Событие
+        <select @bind="eventKind">
+            <option value="">Все</option>
+            @foreach (var kind in Trace.Events.Select(entry => entry.Kind).Distinct().Order())
+            {
+                <option value="@kind">@kind</option>
+            }
+        </select>
+    </label>
+    <div class="table-scroll">
+        <table>
+            <thead><tr><th>Время</th><th>Событие</th><th>Детали</th></tr></thead>
+            <tbody>
+                @foreach (var entry in Trace.Events.Reverse().Where(e => e.Time <= Tick && (eventKind == "" || e.Kind == eventKind)).Take(100))
+                {
+                    <tr><td>@entry.Time мс</td><td>@entry.Kind</td><td>@entry.Description</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public ExperimentTrace Trace { get; set; } = null!;
+    [Parameter] public int Tick { get; set; }
+    [Parameter] public EventCallback<int> TickChanged { get; set; }
+    [Parameter] public EventCallback Closed { get; set; }
+    private string eventKind = "";
+}

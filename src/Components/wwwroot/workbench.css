@@ -1,0 +1,23 @@
+:root { color-scheme: light; color: #19283b; background: #eef3f7; font: 1rem/1.5 system-ui, sans-serif; }
+.workbench { max-width: 72rem; margin: auto; padding: 1.5rem 1rem 3rem; }
+.workbench header { display: flex; flex-wrap: wrap; gap: .75rem 2rem; align-items: center; justify-content: space-between; margin-bottom: 1.25rem; }
+.workbench h1, .workbench h2, .workbench h3 { margin: 0 0 .5rem; line-height: 1.2; }
+.workbench section { margin-bottom: 1rem; padding: 1rem; background: white; border: 1px solid #d5dee7; border-radius: .65rem; }
+.workbench nav, .workbench .controls, .workbench .metrics, .workbench .heading { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.workbench .heading { justify-content: space-between; }
+.workbench .controls { align-items: end; }
+.workbench .controls label, .workbench label:has(input[type="range"]) { display: grid; gap: .25rem; }
+.workbench button, .workbench select, .workbench input { font: inherit; color: inherit; }
+.workbench button, .workbench select, .workbench input:not([type="range"]) { padding: .4rem .6rem; border: 1px solid #74869a; border-radius: .35rem; background: white; }
+.workbench button { cursor: pointer; }
+.workbench button[aria-pressed="true"], .workbench button.primary { background: #173f67; color: white; border-color: #173f67; }
+.workbench input[type="range"] { width: 100%; accent-color: #173f67; }
+.workbench input[type="number"] { width: 5rem; }
+.workbench .metrics { margin: .5rem 0; }
+.workbench .metrics span { background: #edf3fa; border-radius: .35rem; padding: .35rem .6rem; }
+.workbench .table-scroll { overflow-x: auto; }
+.workbench table { border-collapse: collapse; width: 100%; }
+.workbench th, .workbench td { text-align: left; border-bottom: 1px solid #e3ebf2; padding: .4rem .55rem; }
+.workbench td:first-child { white-space: nowrap; }
+.workbench svg { display: block; width: 100%; min-height: 5rem; background: #172841; border-radius: .35rem; }
+.workbench svg text { fill: #eaf1fa; font: 11px system-ui, sans-serif; }

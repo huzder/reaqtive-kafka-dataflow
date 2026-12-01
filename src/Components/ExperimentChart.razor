@@ -1,0 +1,31 @@
+@{
+    var lanes = Intervals.Select(item => item.Lane).Distinct().ToArray();
+    var height = 28 * lanes.Length + 20;
+}
+<svg viewBox="0 0 840 @height" role="img" aria-label="Временная диаграмма эксперимента">
+    @for (var i = 0; i < lanes.Length; i++)
+    {
+        var lane = lanes[i];
+        var y = 20 + i * 28;
+        <g><text x="5" y="@y">@lane</text></g>
+        @foreach (var block in Intervals.Where(item => item.Lane == lane))
+        {
+            <rect x="@X(block.Start)" y="@(y - 13)" width="@Math.Max(2, X(block.End) - X(block.Start))" height="19"
+                  rx="3" fill="@Color(block.Kind)" opacity="@(block.Start <= Time ? "1" : ".45")"
+                  @onclick="() => Seek.InvokeAsync(block.Start)"><title>@block.Label · @block.Start–@block.End мс</title></rect>
+        }
+    }
+    <line x1="@X(Time)" x2="@X(Time)" y1="0" y2="@height" stroke="#fff" opacity=".65" pointer-events="none" />
+</svg>
+
+@code {
+    [Parameter, EditorRequired] public IReadOnlyList<ExperimentInterval> Intervals { get; set; } = [];
+    [Parameter] public int Duration { get; set; }
+    [Parameter] public int Time { get; set; }
+    [Parameter] public EventCallback<int> Seek { get; set; }
+    private int X(int time) => 155 + 670 * time / Math.Max(1, Duration);
+    private static string Color(string kind) => kind switch
+    {
+        "failure" => "#f08f97", "wait" => "#f9c479", "compensation" => "#c6acff", "skip" => "#9fabb9", _ => "#90c6ff"
+    };
+}

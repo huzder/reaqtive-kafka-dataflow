@@ -1,0 +1,330 @@
+@implements IDisposable
+
+<section>
+    <h2>Настройки симуляции</h2>
+    <div class="controls">
+        <label>Сценарий
+            <select @bind="preset" @bind:after="LoadPreset">
+                @foreach (var (id, label) in Presets)
+                {
+                    <option value="@id">@label</option>
+                }
+            </select>
+        </label>
+        <label>Партиций <input type="number" min="1" max="8" @bind="partitions" /></label>
+        <label>После смены <input type="number" min="1" max="8" @bind="afterPartitions" /></label>
+        <label>RPS <input type="number" min="0" max="20" @bind="rate" /></label>
+        <label>Размер батча <input type="number" min="1" max="40" @bind="batch" /></label>
+        <label>Linger, тики <input type="number" min="0" max="50" @bind="linger" /></label>
+        <label>Задержка commit, тики <input type="number" min="0" max="50" @bind="commit" /></label>
+        <button type="button" class="primary" @onclick="() => Run()">Запустить</button>
+        <button type="button" @onclick="LoadPreset">Сбросить</button>
+        <button type="button" disabled="@(State.Tick == KafkaModel.End)" @onclick="ChangeNext">Сменить на следующем шаге</button>
+        <button type="button" @onclick="() => Send(s => s with { Baseline = s.Run })">Запомнить для сравнения</button>
+    </div>
+    <details>
+        <summary>Группы, восстановление и обработка</summary>
+        <div class="controls">
+            <label>Consumers G0 <input type="number" min="0" max="8" @bind="workers" /></label>
+            <label>G0 после смены <input type="number" min="0" max="8" @bind="afterWorkers" /></label>
+            <label>Consumers G1 <input type="number" min="0" max="8" @bind="auditWorkers" /></label>
+            <label>G1 после смены <input type="number" min="0" max="8" @bind="afterAuditWorkers" /></label>
+            <label>Подписка G0 <select @bind="workerSubscription"><option value="all">Все</option><option value="even">Чётные</option><option value="p0">Только P0</option></select></label>
+            <label>Подписка G1 <select @bind="auditSubscription"><option value="all">Все</option><option value="even">Чётные</option><option value="p0">Только P0</option></select></label>
+            <label>Тик смены (−1 выкл.) <input type="number" min="-1" max="200" @bind="changeAt" /></label>
+            <label>Всплеск на 3 с <input type="number" min="0" max="30" @bind="burst" /></label>
+            <label>Warm <input type="number" min="0" max="40" @bind="warm" /></label>
+            <label>Handler, тики <input type="number" min="1" max="50" @bind="duration" /></label>
+            <label>Таймаут, тики <input type="number" min="0" max="50" @bind="timeout" /></label>
+            <label>Restore, тик (−1 выкл.) <input type="number" min="-1" max="200" @bind="restoreAt" /></label>
+            <label>Группа restore <select @bind="restoreGroup"><option value="0">G0</option><option value="1">G1</option></select></label>
+            <label>Партиция restore <input type="number" min="0" max="7" @bind="restorePartition" /></label>
+            <label>Offset restore <input type="number" min="0" max="400" @bind="restoreOffset" /></label>
+            <label>Сбой каждой N-й операции <input type="number" min="0" max="50" @bind="failure" /></label>
+            <label>Лимит retry <input type="number" min="0" max="8" @bind="retries" /></label>
+            <label>Задержка retry, тики <input type="number" min="0" max="50" @bind="retryDelay" /></label>
+            <label>Проекция <select @bind="strategy"><option value="identity">Identity</option><option value="filter">Filter A</option><option value="sample">Sample</option><option value="distinct">Distinct</option></select></label>
+            <label>Workflow <select @bind="workflow"><option value="plain">Одна фаза</option><option value="saga">Сага</option><option value="rekey">Сага с новым ключом</option></select></label>
+            <label>Ключи <select @bind="keys"><option value="uniform">Равномерно</option><option value="hot">Горячий A</option><option value="single">Только A</option></select></label>
+        </div>
+    </details>
+    <details>
+        <summary>Начальные offsets</summary>
+        <div class="controls">
+            @for (var g = 0; g < offsets.Length; g++)
+            {
+                var group = g;
+                @for (var p = 0; p < Math.Clamp(partitions, 1, 8); p++)
+                {
+                    var partition = p;
+                    <label>@($"G{group} · P{partition}")
+                        <input type="number" min="0" max="400" @bind="offsets[group][partition]" />
+                    </label>
+                }
+            }
+        </div>
+    </details>
+</section>
+
+<section>
+    <div class="heading">
+        <h2>Исполнение</h2>
+        <label>Группа <select value="@State.Group" @onchange="e => Send(s => s with { Group = int.Parse((string)e.Value!) })">
+            @for (var i = 0; i < Current.Groups.Length; i++)
+            {
+                <option value="@i">@($"G{i} · {Current.Groups[i].Name}")</option>
+            }
+        </select></label>
+    </div>
+    <nav aria-label="Представление">
+        @foreach (var (view, label) in Views)
+        {
+            <button type="button" aria-pressed="@(State.View == view ? "true" : "false")"
+                    @onclick="() => Send(s => s with { View = view })">@label</button>
+        }
+    </nav>
+    <div class="controls">
+        <button type="button" @onclick="Toggle">@(playing ? "Пауза" : "Пуск")</button>
+        <button type="button" aria-label="Шаг назад" @onclick="() => Seek(State.Tick - 1)">− Шаг</button>
+        <button type="button" aria-label="Шаг вперёд" @onclick="() => Seek(State.Tick + 1)">+ Шаг</button>
+        <button type="button" @onclick="() => Seek(0)">В начало</button>
+    </div>
+    <label>Время симуляции <output>@(State.Tick * KafkaModel.TickMs) мс</output>
+        <input type="range" aria-label="Время симуляции" min="0" max="@KafkaModel.End" value="@State.Tick"
+               @oninput="e => Seek(int.Parse((string)e.Value!))" />
+    </label>
+    <div class="metrics">
+        <span>Партиции <strong>@Current.Partitions</strong></span>
+        <span>Опубликовано <strong>@Current.Published</strong></span>
+        <span>Занято <strong>@CurrentGroup.Busy / @CurrentGroup.Assigned</strong></span>
+        <span>Lag <strong>@CurrentGroup.Lag</strong></span>
+        <span>Replay <strong>@CurrentGroup.Replay</strong></span>
+        <span>Retry <strong>@Current.Retry</strong></span>
+        <span>DLQ <strong>@Current.Dlq</strong></span>
+    </div>
+    @if (State.Baseline is { } baseline)
+    {
+        <p>Lag в сохранённом прогоне: @baseline.Frames[State.Tick].Groups[State.Group].Lag.
+            <button type="button" @onclick="() => Send(s => s with { Baseline = null })">Убрать сравнение</button></p>
+    }
+    <SimulationChart State="State" Selected="SelectEntry" />
+</section>
+
+<section>
+    <div class="heading">
+        <h2>Физический лог</h2>
+        <label>Записи <select @bind="logScope"><option value="tail">Последние</option><option value="head">Первые</option><option value="cursor">Около курсора</option></select></label>
+    </div>
+    <div class="table-scroll">
+        <table>
+            <thead><tr><th>Партиция</th><th>Processing</th><th>Committed</th><th>Записи</th></tr></thead>
+            <tbody>
+                @for (var p = 0; p < Current.Partitions; p++)
+                {
+                    var cursor = CurrentGroup.Cursors.GetValueOrDefault(p);
+                    <tr><td>@($"P{p}")</td><td>@(cursor?.ProcessingOffset)</td><td>@(cursor?.CommittedOffset)</td>
+                        <td>@foreach (var entry in VisibleLog(p, cursor))
+                            {
+                                <button type="button" aria-pressed="@(State.Selection == entry.Id.ToString() ? "true" : "false")"
+                                        @onclick="() => SelectEntry(entry.Id)">@entry.Key · @entry.Offset</button>
+                            }</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section>
+    <div class="heading">
+        <h2>Трейс</h2>
+        <label>Событие <select @bind="eventKind">
+            <option value="">Все</option>
+            @foreach (var kind in State.Run.Events.Select(e => e.Kind).Distinct().Order())
+            {
+                <option value="@kind">@kind</option>
+            }
+        </select></label>
+        @if (State.Selection is not null)
+        {
+            <button type="button" @onclick="() => Send(s => s with { Selection = null })">Все записи</button>
+        }
+    </div>
+    <div class="table-scroll">
+        <table>
+            <thead><tr><th>Время</th><th>Событие</th><th>Детали</th></tr></thead>
+            <tbody>
+                @foreach (var entry in State.Run.Events.AsEnumerable().Reverse()
+                    .Where(e => e.Time <= State.Tick && (eventKind == "" || e.Kind == eventKind)
+                        && (State.Selection == null || e.Entry?.Id.ToString() == State.Selection)).Take(80))
+                {
+                    <tr><td>@(entry.Time * KafkaModel.TickMs) мс</td><td>@entry.Kind</td><td>@entry.Description</td></tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<details><summary>Шпаргалка</summary>
+    <p>Processing указывает следующую запись после handler. Committed — сохранённый offset для восстановления. Внутри группы у партиции один владелец.</p>
+</details>
+
+@code {
+    [Parameter, EditorRequired] public WorkbenchState State { get; set; } = null!;
+    [Parameter, EditorRequired] public Action<Func<WorkbenchState, WorkbenchState>> Dispatch { get; set; } = null!;
+
+    private static readonly (string, string)[] Presets =
+    [
+        ("rebalance", "Ребаланс до commit"), ("sequence", "Один consumer"), ("idle", "Лишние consumers"),
+        ("replay", "Replay и skip"), ("routing", "Расширение топика"), ("groups", "Две группы"),
+        ("hot", "Горячая партиция"), ("retry", "Saga, retry и DLQ")
+    ];
+    private static readonly (Perspective, string)[] Views =
+    [
+        (Perspective.Dataflow, "Dataflow"), (Perspective.Ordering, "Ordering"),
+        (Perspective.Lag, "Lag"), (Perspective.Recovery, "Saga / Retry")
+    ];
+
+    private string preset = "rebalance", eventKind = "", logScope = "tail";
+    private string workflow = "", strategy = "", keys = "", workerSubscription = "", auditSubscription = "";
+    private int partitions, afterPartitions, rate, batch, linger, commit, workers, afterWorkers, auditWorkers, afterAuditWorkers;
+    private int changeAt, warm, duration, timeout, restoreAt, restoreGroup, restorePartition, restoreOffset;
+    private int burst, failure, retries, retryDelay;
+    private readonly int[][] offsets = [new int[8], new int[8]];
+    [Parameter] public bool Active { get; set; }
+    private bool playing;
+    private CancellationTokenSource? pendingStep;
+    private Frame Current => State.Run.Frames[State.Tick];
+    private GroupFrame CurrentGroup => Current.Groups[State.Group];
+
+    protected override void OnInitialized() => Edit(State.Config);
+
+    protected override void OnParametersSet()
+    {
+        if (!Active && playing) Stop();
+    }
+
+    private void Send(Func<WorkbenchState, WorkbenchState> action) => Dispatch(action);
+
+    private void LoadPreset()
+    {
+        var config = ScenarioPresets.Create(preset);
+        Edit(config);
+        Stop();
+        Send(s => s.Load(config));
+    }
+
+    private void Edit(Config config)
+    {
+        (partitions, afterPartitions, rate, batch, linger, commit) =
+            (config.Partitions, config.AfterPartitions, config.Rate, config.Batch, config.Linger, config.Commit);
+        (workers, afterWorkers, auditWorkers, afterAuditWorkers) =
+            (config.Groups[0].Before, config.Groups[0].After, config.Groups[1].Before, config.Groups[1].After);
+        (changeAt, warm, duration, timeout) = (config.ChangeAt, config.Warm, config.Duration, config.Timeout);
+        (restoreAt, restoreGroup, restorePartition, restoreOffset) =
+            (config.RestoreAt, config.RestoreGroup, config.RestorePartition, config.RestoreOffset);
+        (workerSubscription, auditSubscription) = (config.Groups[0].Subscription, config.Groups[1].Subscription);
+        (burst, failure, retries, retryDelay) = (config.Burst, config.Failure, config.Retries, config.RetryDelay);
+        (workflow, strategy, keys) = (config.Workflow, config.Strategy, config.Keys);
+        for (var group = 0; group < offsets.Length; group++)
+            for (var partition = 0; partition < offsets[group].Length; partition++)
+                offsets[group][partition] = config.Groups[group].Offsets.GetValueOrDefault(partition);
+        eventKind = "";
+    }
+
+    private void ChangeNext()
+    {
+        changeAt = Math.Min(State.Tick + 1, KafkaModel.End);
+        Run(State.Tick);
+    }
+
+    private Dictionary<int, int> InitialOffsets(int group) =>
+        offsets[group].Select((offset, partition) => (Offset: Math.Clamp(offset, 0, 400), Partition: partition))
+            .Where(item => item.Offset > 0 && item.Partition < Math.Clamp(partitions, 1, 8))
+            .ToDictionary(item => item.Partition, item => item.Offset);
+
+    private void Run(int tick = 0)
+    {
+        Stop();
+        Send(s => s.Load(s.Config with
+        {
+            Partitions = Math.Clamp(partitions, 1, 8), AfterPartitions = Math.Clamp(afterPartitions, 1, 8),
+            Rate = Math.Clamp(rate, 0, 20), Batch = Math.Clamp(batch, 1, 40),
+            Linger = Math.Clamp(linger, 0, 50), Commit = Math.Clamp(commit, 0, 50),
+            Groups =
+            [
+                s.Config.Groups[0] with { Before = Math.Clamp(workers, 0, 8), After = Math.Clamp(afterWorkers, 0, 8), Subscription = workerSubscription, Offsets = InitialOffsets(0) },
+                s.Config.Groups[1] with { Before = Math.Clamp(auditWorkers, 0, 8), After = Math.Clamp(afterAuditWorkers, 0, 8), Subscription = auditSubscription, Offsets = InitialOffsets(1) }
+            ],
+            ChangeAt = Math.Clamp(changeAt, -1, KafkaModel.End), Warm = Math.Clamp(warm, 0, 40),
+            Duration = Math.Clamp(duration, 1, 50), Timeout = Math.Clamp(timeout, 0, 50),
+            Burst = Math.Clamp(burst, 0, 30), Failure = Math.Clamp(failure, 0, 50),
+            Retries = Math.Clamp(retries, 0, 8), RetryDelay = Math.Clamp(retryDelay, 0, 50),
+            RestoreAt = Math.Clamp(restoreAt, -1, KafkaModel.End), RestoreGroup = restoreGroup, RestorePartition = Math.Clamp(restorePartition, 0, 7),
+            RestoreOffset = Math.Clamp(restoreOffset, 0, 400), Workflow = workflow, Strategy = strategy, Keys = keys
+        }) with { Tick = tick });
+        Edit(State.Config);
+    }
+
+    private IEnumerable<LogEntry> VisibleLog(int partition, Cursor? cursor)
+    {
+        var log = State.Run.Logs[partition].Take(Current.Lengths[partition]);
+        return logScope switch
+        {
+            "head" => log.Take(12),
+            "cursor" => log.Skip(Math.Max(0, (cursor?.CommittedOffset ?? 0) - 3)).Take(12),
+            _ => log.TakeLast(12)
+        };
+    }
+
+    private void SelectEntry(int id) =>
+        Send(s => s with { Selection = s.Selection == id.ToString() ? null : id.ToString() });
+
+    private void Seek(int tick)
+    {
+        Stop();
+        Send(s => s with { Tick = Math.Clamp(tick, 0, KafkaModel.End) });
+    }
+
+    private void Toggle()
+    {
+        if (playing)
+        {
+            Stop();
+            return;
+        }
+
+        playing = true;
+        if (State.Tick == KafkaModel.End) Send(s => s with { Tick = 0 });
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!Active || !playing || pendingStep is not null) return;
+
+        using var step = new CancellationTokenSource();
+        pendingStep = step;
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(1), step.Token);
+        }
+        catch (OperationCanceledException) when (step.IsCancellationRequested)
+        {
+            return;
+        }
+
+        if (step.IsCancellationRequested) return;
+        pendingStep = null;
+        var next = State.Tick + 1;
+        playing = next < KafkaModel.End;
+        Send(s => s with { Tick = next });
+    }
+
+    private void Stop()
+    {
+        playing = false;
+        pendingStep?.Cancel();
+        pendingStep = null;
+    }
+
+    public void Dispose() => Stop();
+}
