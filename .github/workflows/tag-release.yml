@@ -1,0 +1,31 @@
+name: Tag merged pull requests
+
+on:
+  pull_request_target:
+    types: [closed]
+
+permissions:
+  contents: write
+  pull-requests: read
+
+concurrency:
+  group: release-tags
+  queue: max
+
+jobs:
+  tag:
+    if: github.event.pull_request.merged && github.base_ref == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Check out the trusted destination branch, never the PR head.
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+      - name: Tag merged commits in branch order
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          MERGED_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+        run: python3 Tools/Release/release.py tag "$REPOSITORY" "$DEFAULT_BRANCH" "$MERGED_SHA"

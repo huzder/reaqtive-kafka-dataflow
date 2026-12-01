@@ -26,3 +26,5 @@ jobs:
       run: dotnet build KafkaDataflow.slnx --no-restore
     - name: Test
       run: dotnet test Src/KafkaDataflow.Tests/KafkaDataflow.Tests.csproj --no-build --verbosity normal
+    - name: Test release automation
+      run: python3 -B -m unittest discover -s Tools/Release
