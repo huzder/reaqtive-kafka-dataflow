@@ -3,7 +3,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const components = fileURLToPath(new URL('../src/Components/', import.meta.url));
+const components = fileURLToPath(new URL('../KafkaDataflow.Components/', import.meta.url));
 const output = resolve(components, 'obj', process.argv[2] ?? 'Debug', 'net10.0', 'scenario-assets');
 const tabs = (await readdir(resolve(components, 'Tabs'), { withFileTypes: true }))
   .filter(entry => entry.isDirectory());

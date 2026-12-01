@@ -7,21 +7,22 @@
 Установите SDK .NET 10 и выполните из корня репозитория:
 
 ```sh
-dotnet run
+dotnet run --project Src/KafkaDataflow
 ```
 
 Откройте [localhost:5080](http://localhost:5080/). Приложение и расчёты запускаются в браузере. Razor-компоненты отправляют действия в поток Reaqtive, а `Scan` применяет их к общему состоянию интерфейса.
 
 ```sh
-dotnet test tests/Model.Tests.csproj
+dotnet test Src/KafkaDataflow.Tests/KafkaDataflow.Tests.csproj
 ```
 
 | Проект | Ответственность |
 |---|---|
-| `KafkaDataflow.csproj` | Автономное приложение Blazor WebAssembly. Подключает RCL и запускается из корня. |
-| `src/Components` | Razor Class Library с вкладками, диаграммами и потоком действий. |
-| `src/Model` | Граф Reaqtive, симуляция, пресеты и расчёты лабораторий. Собирается отдельно от интерфейса. |
-| `tests/Model.Tests.csproj` | Проверки модели, потоков, жизненного цикла и лабораторий на xUnit. |
+| `Src/KafkaDataflow` | Автономное приложение Blazor WebAssembly. Подключает RCL. Из папки приложения запускается командой `dotnet run`. |
+| `Src/KafkaDataflow.Components` | Razor Class Library с вкладками, диаграммами и потоком действий. |
+| `Src/KafkaDataflow.Model` | Граф Reaqtive, симуляция, пресеты и расчёты лабораторий. Собирается отдельно от интерфейса. |
+| `Src/KafkaDataflow.Tests` | Проверки модели, потоков, жизненного цикла и лабораторий на xUnit. |
+| `Tools/ScenarioCatalog` | Генератор каталогов сценариев при сборке. |
 
 ## GitHub Pages
 
@@ -30,18 +31,18 @@ dotnet test tests/Model.Tests.csproj
 Локально можно получить тот же статический результат:
 
 ```sh
-dotnet publish KafkaDataflow.csproj -c Release
+dotnet publish Src/KafkaDataflow/KafkaDataflow.csproj -c Release
 ```
 
-Файлы сайта появятся в `bin/Release/net10.0/publish/wwwroot`. Относительный базовый путь позволяет открыть сайт на GitHub Pages под префиксом имени репозитория.
+Файлы сайта появятся в `Src/KafkaDataflow/bin/Release/net10.0/publish/wwwroot`. Относительный базовый путь позволяет открыть сайт на GitHub Pages под префиксом имени репозитория.
 
 ### Каталоги вкладок
 
-У каждой вкладки в `src/Components/Tabs/<Tab>` есть один `Tab.razor` и пары файлов с одинаковым именем. В Markdown первый заголовок задаёт название сценария, остальной текст служит описанием. В JSON поле `order` определяет порядок в списке, а `settings` содержит настройки вкладки.
+У каждой вкладки в `Src/KafkaDataflow.Components/Tabs/<Tab>` есть один `Tab.razor` и пары файлов с одинаковым именем. В Markdown первый заголовок задаёт название сценария, остальной текст служит описанием. В JSON поле `order` определяет порядок в списке, а `settings` содержит настройки вкладки.
 
 При сборке .NET генерирует из каждой папки `Tab.mjs` в `obj`. Razor загружает его относительным импортом из `_content/Components/Tabs/<Tab>/Tab.mjs`. Модуль экспортирует массив сценариев, а интерпретация настроек и расчёты выполняются в C#. Отсутствующая пара или некорректный JSON останавливают сборку с указанием файла.
 
-После сборки содержимое модулей можно проверить командой `node tests/ScenarioCatalogChecks.mjs`.
+После сборки содержимое модулей можно проверить командой `node Src/KafkaDataflow.Tests/ScenarioCatalogChecks.mjs`.
 
 ## 1. Цель и итоговая концепция
 
