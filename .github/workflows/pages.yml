@@ -30,11 +30,11 @@ jobs:
       - name: Restore
         run: dotnet restore KafkaDataflow.slnx
       - name: Test the model
-        run: dotnet test tests/Model.Tests.csproj --configuration Release --no-restore
+        run: dotnet test Src/KafkaDataflow.Tests/KafkaDataflow.Tests.csproj --configuration Release --no-restore
       - name: Publish standalone WebAssembly
-        run: dotnet publish KafkaDataflow.csproj --configuration Release --no-restore --output "$RUNNER_TEMP/site"
+        run: dotnet publish Src/KafkaDataflow/KafkaDataflow.csproj --configuration Release --no-restore --output "$RUNNER_TEMP/site"
       - name: Check generated scenario catalogs
-        run: node tests/ScenarioCatalogChecks.mjs Release
+        run: node Src/KafkaDataflow.Tests/ScenarioCatalogChecks.mjs Release
       - name: Configure GitHub Pages
         if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
         uses: actions/configure-pages@v5

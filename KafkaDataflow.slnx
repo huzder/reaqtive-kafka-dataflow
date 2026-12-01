@@ -1,13 +1,11 @@
 <Solution>
-  <Project Path="KafkaDataflow.csproj" />
-  <Folder Name="/src/">
-    <Project Path="src/Components/Components.csproj" />
-    <Project Path="src/Model/Model.csproj" />
+  <Folder Name="/Src/">
+    <Project Path="Src/KafkaDataflow/KafkaDataflow.csproj" />
+    <Project Path="Src/KafkaDataflow.Components/Components.csproj" />
+    <Project Path="Src/KafkaDataflow.Model/Model.csproj" />
+    <Project Path="Src/KafkaDataflow.Tests/KafkaDataflow.Tests.csproj" />
   </Folder>
-  <Folder Name="/tests/">
-    <Project Path="tests/Model.Tests.csproj" />
-  </Folder>
-  <Folder Name="/tools/">
-    <Project Path="tools/ScenarioCatalog/ScenarioCatalog.csproj" />
+  <Folder Name="/Tools/">
+    <Project Path="Tools/ScenarioCatalog/ScenarioCatalog.csproj" />
   </Folder>
 </Solution>
