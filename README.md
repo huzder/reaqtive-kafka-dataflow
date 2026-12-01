@@ -12,7 +12,138 @@ dotnet run --project Src/KafkaDataflow
 
 Откройте [localhost:5080](http://localhost:5080/).
 
-## Что можно исследовать
+```sh
+dotnet test Src/KafkaDataflow.Tests/KafkaDataflow.Tests.csproj
+```
+
+| Проект | Ответственность |
+|---|---|
+| `Src/KafkaDataflow` | Автономное приложение Blazor WebAssembly. Подключает RCL. Из папки приложения запускается командой `dotnet run`. |
+| `Src/KafkaDataflow.Components` | Razor Class Library с вкладками, диаграммами и потоком действий. |
+| `Src/KafkaDataflow.Model` | Граф Reaqtive, симуляция, пресеты и расчёты лабораторий. Собирается отдельно от интерфейса. |
+| `Src/KafkaDataflow.Tests` | Проверки модели, потоков, жизненного цикла и лабораторий на xUnit. |
+| `Tools/ScenarioCatalog` | Генератор каталогов сценариев при сборке. |
+
+## GitHub Pages
+
+В **Settings → Pages → Build and deployment → Source** выберите **GitHub Actions**.
+
+1. После мержа PR в основную ветку workflow **Tag merged pull requests** ставит следующий минорный тег на коммит мержа. Если тегов ещё нет, первый тег будет `v0.1.0`. Теги сами по себе деплой не запускают.
+2. Для выпуска откройте **Actions → Deploy latest release to GitHub Pages → Run workflow** и оставьте выбранной основную ветку. Workflow сам выбирает самый свежий по версии тег на этой ветке, проверяет тесты и разворачивает сборку именно этого тега.
+3. После успешного деплоя GitHub Release получает список всех коммитов между предыдущим опубликованным релизом и выпущенным тегом. Для первого релиза берётся история до этого тега. Пропущенные теги-кандидаты не обрывают changelog.
+
+Локально можно получить тот же статический результат:
+
+```sh
+dotnet publish Src/KafkaDataflow/KafkaDataflow.csproj -c Release
+```
+
+Файлы сайта появятся в `Src/KafkaDataflow/bin/Release/net10.0/publish/wwwroot`. Относительный базовый путь позволяет открыть сайт на GitHub Pages под префиксом имени репозитория.
+
+### Каталоги вкладок
+
+У каждой вкладки в `Src/KafkaDataflow.Components/Tabs/<Tab>` есть один `Tab.razor` и пары файлов с одинаковым именем. В Markdown первый заголовок задаёт название сценария, остальной текст служит описанием. В JSON поле `order` определяет порядок в списке, а `settings` содержит настройки вкладки.
+
+При сборке .NET генерирует из каждой папки `Tab.mjs` в `obj`. Razor загружает его относительным импортом из `_content/Components/Tabs/<Tab>/Tab.mjs`. Модуль экспортирует массив сценариев, а интерпретация настроек и расчёты выполняются в C#. Отсутствующая пара или некорректный JSON останавливают сборку с указанием файла.
+
+После сборки содержимое модулей можно проверить командой `node Src/KafkaDataflow.Tests/ScenarioCatalogChecks.mjs`.
+
+## 1. Цель и итоговая концепция
+
+Задача — не реализовать Kafka и не собрать энциклопедию архитектурных паттернов, а получить компактную конструктивную модель, из которой можно вывести их поведение. Одни и те же примитивы — физический лог, ключи, партиции, независимые курсоры групп, последовательные исполнители, публикация и обратная связь — позволяют исследовать ordering, масштабирование, backlog, backpressure, Saga, retry, DLQ, изоляцию и аппроксимацию потока.
+
+Конструктор напоминает интерактивную Pivot Table: два независимых пространства входных параметров, общий механизм вычисления и тематические представления результата. Ползунки и переключатели изменяют параметры, а marble diagrams, временные диаграммы и метрики показывают следствия. Сценарий объясняет интересующее явление, а не владеет отдельной реализацией, собственной копией параметров или уникальным движком. При переходе к соседнему сценарию значения параметров сохраняются.
+
+```text
+  Configuration                    External workload
+  (что можем изменить)             (в каких условиях работаем)
+           │                                    │
+           └────────────────┬───────────────────┘
+                            ▼
+              Producer / Handler behavior
+                            ↕
+                Reaqtive + KafkaModel
+                            │
+                            ▼
+                 Общая трасса исполнения
+                            │
+          ┌─────────────────┼─────────────────┐
+          ▼                 ▼                 ▼
+    Backpressure         Ordering          Saga / Retry
+    параметры            параметры          параметры
+    метрики              метрики            метрики
+    объяснения           объяснения         объяснения
+```
+
+Основные решения:
+
+- Только Reaqtive (`ISubscribable<T>`, операторы из пространства имён Reaqtive), без Reaqtor и System.Reactive.Linq. KafkaModel — набор параметризованных статических чистых функций; Reaqtive — средство их композиции. Fixture не является самостоятельным сервисом или инфраструктурным слоем.
+- Четыре независимых входных стрима и общая виртуальная временная шкала. Producer и handler задаются извне, consumer работает последовательно. Внутренние публикации и commit — производные события, не дополнительные независимые источники.
+- Не переносить конкретные бизнес-паттерны в транспортное ядро. Saga, retry, фильтрация, таймауты, batching и т. п. — сменные стратегии и параметры конструктора.
+- Не перечислять декартово произведение всех натуральных чисел. Каталог содержит качественно различные режимы, граничные условия, типичные переходы. Числовые параметры изменяются интерактивно.
+- Снимать метрики с событий исполнения. Формулы и числа в примерах — объяснительные оценки и контрольные примеры, а не замена исполнения.
+- Не расширять модель за пределы наблюдаемого явления: для backlog не требуется модель Redis, его hot keys, внутренностей БД, HTTP или сетевого стека. Стоимость обработки и отказы — внешние условия. Отдельные системы могут иметь собственные модели.
+- Визуализации: marble diagrams, временные диаграммы, графики и обычные текстовые/SVG-схемы. Mermaid не использовать.
+
+## 2. Транспортное ядро
+
+### 2.1. Контракты
+
+Физическая конфигурация топика отделена от логических подписок групп. Одна физическая партиция имеет один лог, но отдельные курсоры и assignment в каждой группе.
+
+```csharp
+using Reaqtive;
+using System.Collections.Immutable;
+
+record PartitionId(string Topic, int Index);
+record PartitionConfig(PartitionId Partition, string ConsumerGroup);
+record PartitionConfigs(
+    ImmutableArray<PartitionId> Partitions,
+    ImmutableArray<PartitionConfig> Configs);
+record ConsumerId(string ConsumerGroup, int Index);
+record PartitionState(
+    PartitionConfig Config,
+    long ProcessingOffset,
+    long CommittedOffset,
+    ConsumerId? Owner,
+    long Generation);
+record OffsetIndex(PartitionId Partition, long Offset, long Generation);
+record Message(Guid Id, string Topic, string Key);
+record LogEntry(PartitionId Partition, long Offset, Message Message);
+record Commit(ConsumerId Consumer, OffsetIndex Index);
+record Consumer(
+    ConsumerId Id,
+    ISubscribable<OffsetIndex> IndexEmitter);
+record ConsumerChange(Consumer Consumer, bool Connected);
+```
+
+`ProcessingOffset` и `CommittedOffset` — уточнение из последующего обсуждения: исходные файлы содержали один `Offset`. При немедленном commit они совпадают после завершения обработки. При отложенном commit первый отражает локальный прогресс, второй — точку восстановления. В модели нет необходимости имитировать внутренний fetch position Kafka. Для commit идентичность группы извлекается из ConsumerId, поколение проверяется относительно актуального assignment.
+
+| Сущность | Идентичность |
+|---|---|
+| Message | MessageId (физическое сообщение) |
+| Partition | Topic + PartitionIndex |
+| LogEntry | Partition + Offset |
+| PartitionState, assignment | Partition + Group |
+| Consumer | Group + ConsumerIndex |
+| Generation | Group |
+| Saga / logical operation | Независимый бизнес-идентификатор, не физический offset и не обязательно routing key |
+
+### 2.2. Входы
+
+Один прогон получает два внешних потока. Драйвер агрегирует настройки и сообщения, а модель один раз подписывается на итоговый поток команд.
+
+```csharp
+using var settings = new SimpleSubject<KafkaSettings>();
+using var messages = new SimpleSubject<Message>();
+var input = settings.Select(value => (KafkaInput)value)
+    .Merge(messages.Select(value => (KafkaInput)new IncomingMessage(value)));
+using var model = new KafkaModel(input, new(Log: logObserver, Commits: commitObserver));
+```
+
+Сначала драйвер отправляет `Initialize` с топологией, политикой обработки и, при необходимости, упорядоченной историей. У каждой записи истории задана физическая партиция. Курсоры групп восстанавливаются отдельно через `RestoreOffset`. После роста числа партиций драйвер отправляет `Membership` затронутым группам, чтобы обновить назначения с актуальным числом consumers.
+
+Драйвер последовательно подаёт виртуальные тики, начиная с 0. Между `BeginTick` и `EndTick` можно применять настройки и отправлять сообщения. Размер батча проверяется при входе сообщения, linger — в конце тика. Смена политики применяется к следующим решениям модели. Сроки, уже рассчитанные для задач, commit и retry, сохраняются.
 
 ### Симулятор
 
