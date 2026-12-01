@@ -27,7 +27,7 @@ public sealed record Frame(int Time, int Partitions, int[] Lengths, GroupFrame[]
 public sealed record TraceEvent(int Time, string Kind, string Description, int? Group = null, LogEntry? Entry = null);
 public sealed record RunResult(Frame[] Frames, List<TraceEvent> Events, List<List<LogEntry>> Logs, List<Delivery> Deliveries);
 
-public static class KafkaModel
+public sealed class KafkaModel : IDisposable
 {
     public const int End = 200;
     public const int TickMs = 100;
@@ -48,13 +48,43 @@ public static class KafkaModel
         return (cursor with { CommittedOffset = next }, "accepted");
     }
 
-    public static RunResult Simulate(Config config) => new Run(config).Execute();
+    private readonly Run run;
+    private readonly ISubscription subscription;
 
-    private abstract record Input;
-    private sealed record Setup(int Partitions, bool Scheduled) : Input;
-    private sealed record Restore(int Group, int Partition, int Offset) : Input;
-    private sealed record Membership(int Group, int Count, bool Initial) : Input;
-    private sealed record Publication(Message Message, string Cause) : Input;
+    public KafkaModel(ISubscribable<KafkaInput> input, KafkaObservers observers)
+    {
+        run = new Run(observers);
+        var flow = input
+            .Select(run.ApplyInput)
+            .Where(tick => tick is not null)
+            .Select(tick => tick!)
+            .Do(_ => run.PublishRetries())
+            .Do(_ => run.CompleteHandlers())
+            .Do(_ => run.CommitAndDispatch());
+        subscription = flow.Subscribe(new Sink<KafkaSettings.EndTick>(run.PublishFrame, run.Complete, run.Fail));
+        try
+        {
+            SubscriptionInitializeVisitor.Subscribe(subscription);
+            SubscriptionInitializeVisitor.Start(subscription);
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    public static RunResult Simulate(Config config) => KafkaSimulation.Execute(config);
+
+    internal RunResult Result(Frame[] frames, List<TraceEvent> events) => run.Result(frames, events);
+
+    public void Dispose()
+    {
+        subscription.Dispose();
+        run.ReleasePendingWork();
+    }
+
+    private sealed record Publication(Message Message, string Cause);
     private sealed record PendingCommit(int Due, Group Group, int Consumer, LogEntry Entry, int Generation, int Next);
     private sealed record PendingRetry(int Due, Message Message);
     private sealed record Completion(int Duration, int Latency);
@@ -63,7 +93,7 @@ public static class KafkaModel
         public Delivery? Work { get; set; }
         public int NextPartition { get; set; }
     }
-    private sealed record Group(int Index, GroupConfig Config)
+    private sealed record Group(int Index, KafkaGroup Config)
     {
         public int Count;
         public int Generation;
@@ -76,150 +106,186 @@ public static class KafkaModel
         public int Successes, Replay, Rejected, Skipped, Committed, BusyTicks, AssignedTicks;
     }
 
-    private sealed class Run(Config config)
+    private sealed class Run(KafkaObservers observers)
     {
-        private readonly List<List<LogEntry>> logs = Enumerable.Range(0, config.Partitions).Select(_ => new List<LogEntry>()).ToList();
-        private readonly List<TraceEvent> events = [];
+        private readonly List<List<LogEntry>> logs = [];
         private readonly List<Delivery> deliveries = [];
         private readonly List<PendingCommit> commits = [];
         private readonly List<PendingRetry> dispatches = [];
         private readonly List<Message> buffer = [];
-        private readonly Group[] groups = config.Groups.Select((g, i) => new Group(i, g)).ToArray();
-        private readonly SimpleSubject<Setup> setup = new();
-        private readonly SimpleSubject<Restore> existing = new();
-        private readonly SimpleSubject<Membership> consumers = new();
-        private readonly SimpleSubject<Publication> producer = new();
-        private readonly SimpleSubject<Publication> handlerPublications = new();
-        private int time, serial, external, tokens, retry, dlq, retryPublished, phasePublished;
+        private readonly HashSet<IObserver<TraceEvent>> traceObservers = new(
+            new[] { observers.Settings, observers.Producer, observers.Log, observers.Consumers,
+                observers.Commits, observers.Retry }.OfType<IObserver<TraceEvent>>(),
+            ReferenceEqualityComparer.Instance);
+        private Group[] groups = [];
+        private KafkaPolicy policy = null!;
+        private bool initialized, tickOpen;
+        private int time = -1;
+        private int serial, arrivals, retry, dlq, retryPublished, phasePublished;
 
-        public RunResult Execute()
+        public RunResult Result(Frame[] frames, List<TraceEvent> events) => new(frames, events, logs, deliveries);
+
+        public KafkaSettings.EndTick? ApplyInput(KafkaInput input)
         {
-            // A single subscription owns the shared timeline. Producers and derived
-            // publications use the same log append path.
-            ISubscribable<Input> flow = Subscribable.Merge(
-                setup.Select(x => (Input)x),
-                existing.Select(x => (Input)x),
-                consumers.Select(x => (Input)x),
-                producer.Merge(handlerPublications).Select(x => (Input)x));
-            using var subscription = flow.Subscribe(new Sink<Input>(Apply));
-            SubscriptionInitializeVisitor.Subscribe(subscription);
-            SubscriptionInitializeVisitor.Start(subscription);
-
-            for (var i = 0; i < config.Warm; i++) producer.OnNext(new(Origin(), "history"));
-            var frames = new Frame[End + 1];
-            for (time = 0; time <= End; time++)
+            if (input is KafkaSettings.Initialize setup)
             {
-                var changes = time == config.ChangeAt;
-                if (changes) setup.OnNext(new(config.AfterPartitions, true));
-                if (time == 0 || changes)
-                {
-                    foreach (var g in groups)
-                    {
-                        consumers.OnNext(new(g.Index, changes ? g.Config.After : g.Config.Before, time == 0));
-                        if (time == 0)
-                            foreach (var (p, offset) in g.Config.Offsets) existing.OnNext(new(g.Index, p, offset));
-                    }
-                }
-                if (time == config.RestoreAt) existing.OnNext(new(config.RestoreGroup, config.RestorePartition, config.RestoreOffset));
-                FeedProducer();
-                for (var i = 0; i < dispatches.Count;)
-                {
-                    var item = dispatches[i];
-                    if (item.Due > time) { i++; continue; }
-                    dispatches.RemoveAt(i);
-                    handlerPublications.OnNext(new(item.Message, "retry"));
-                }
-
-                // Defer feedback until every handler has completed for this tick.
-                var effects = new List<Publication>();
-                foreach (var g in groups)
-                    foreach (var worker in g.Workers) Finish(g, worker, effects);
-                foreach (var effect in effects) handlerPublications.OnNext(effect);
-                AcceptCommits();
-                foreach (var g in groups)
-                    foreach (var worker in g.Workers) Dispatch(g, worker);
-                frames[time] = Snapshot();
+                Initialize(setup);
+                return null;
             }
-            return new(frames, events, logs, deliveries);
-        }
 
-        private void Apply(Input input)
-        {
+            if (!initialized)
+                throw new InvalidOperationException("Initialize Kafka before sending commands or messages.");
+
+            RequireOpenTickUnlessStarting(input);
             switch (input)
             {
-                case Setup change:
-                    if (change.Partitions > logs.Count)
+                case KafkaSettings.GrowPartitions change:
+                    if (change.Count > logs.Count)
                     {
                         var before = logs.Count;
-                        while (logs.Count < change.Partitions) logs.Add([]);
-                        Emit("setup", $"orders: {before} → {logs.Count} партиций · старые записи сохраняют адреса");
+                        while (logs.Count < change.Count) logs.Add([]);
+                        Emit(observers.Settings, "setup", $"orders: {before} → {logs.Count} партиций · старые записи сохраняют адреса");
                     }
-                    if (change.Scheduled) Emit("config", "Применена конфигурация на шкале");
+                    Emit(observers.Settings, "config", "Применена конфигурация на шкале");
                     break;
-                case Membership membership:
+                case KafkaSettings.Membership membership:
                     Reconcile(groups[membership.Group], membership.Count, membership.Initial);
                     break;
-                case Restore restore:
+                case KafkaSettings.RestoreOffset restore:
                     RestoreOffset(groups[restore.Group], restore.Partition, restore.Offset);
                     break;
-                case Publication publication:
-                    Append(publication);
+                case KafkaSettings.ChangePolicy change:
+                    policy = change.Policy;
                     break;
+                case KafkaSettings.BeginTick tick:
+                    if (tickOpen || tick.Time != time + 1)
+                        throw new InvalidOperationException("Begin each consecutive tick after ending the previous one.");
+                    time = tick.Time;
+                    tickOpen = true;
+                    break;
+                case KafkaSettings.EndTick endTick:
+                    tickOpen = false;
+                    if (buffer.Count > 0 && time >= buffer[0].AcceptedAt + policy.Linger)
+                        Flush("linger", "linger");
+                    return endTick;
+                case IncomingMessage incoming:
+                    var message = incoming.Message;
+                    arrivals++;
+                    buffer.Add(message);
+                    Emit(observers.Producer, "input", $"Вход · операция #{message.Operation} · {message.Key}");
+                    if (buffer.Count >= policy.Batch) Flush("size", "размер");
+                    break;
+                default:
+                    throw new ArgumentException("Unknown Kafka input.", nameof(input));
+            }
+            return null;
+        }
+
+        private void Initialize(KafkaSettings.Initialize setup)
+        {
+            if (initialized) throw new InvalidOperationException("Kafka is already initialized.");
+            if (setup.Partitions <= 0) throw new ArgumentOutOfRangeException(nameof(setup.Partitions));
+            if (setup.History?.Any(seed => seed.Partition < 0 || seed.Partition >= setup.Partitions) == true)
+                throw new ArgumentException("History refers to a partition outside the initial topology.", nameof(setup));
+
+            policy = setup.Policy;
+            groups = setup.Groups.Select((group, index) => new Group(index, group)).ToArray();
+            for (var i = 0; i < setup.Partitions; i++) logs.Add([]);
+            initialized = true;
+            foreach (var seed in setup.History ?? [])
+                Append(new(seed.Message, "history"), seed.Partition, publishedAt: 0);
+        }
+
+        private void RequireOpenTickUnlessStarting(KafkaInput input)
+        {
+            if (!tickOpen && input is not KafkaSettings.BeginTick)
+                throw new InvalidOperationException("Begin a tick before sending settings or messages.");
+        }
+
+        public void PublishRetries()
+        {
+            for (var i = 0; i < dispatches.Count;)
+            {
+                var item = dispatches[i];
+                if (item.Due > time) { i++; continue; }
+                dispatches.RemoveAt(i);
+                Append(new(item.Message, "retry"));
             }
         }
 
-        private void Emit(string kind, string text, Group? group = null, LogEntry? entry = null) =>
-            events.Add(new(time, kind, text, group?.Index, entry));
+        public void CompleteHandlers()
+        {
+            // Publish feedback only after all handlers have finished for the tick.
+            var effects = new List<Publication>();
+            foreach (var g in groups)
+                foreach (var worker in g.Workers) Finish(g, worker, effects);
+            foreach (var effect in effects) Append(effect);
+        }
+
+        public void CommitAndDispatch()
+        {
+            AcceptCommits();
+            foreach (var g in groups)
+                foreach (var worker in g.Workers) Dispatch(g, worker);
+        }
+
+        public void PublishFrame(KafkaSettings.EndTick endTick) =>
+            observers.Frames?.OnNext(Snapshot(endTick.CountForUtilization));
+
+        public void Complete()
+        {
+            ReleasePendingWork();
+            foreach (var observer in traceObservers) observer.OnCompleted();
+            observers.Frames?.OnCompleted();
+        }
+
+        public void Fail(Exception error)
+        {
+            ReleasePendingWork();
+            if (traceObservers.Count == 0 && observers.Frames is null) throw error;
+            foreach (var observer in traceObservers) observer.OnError(error);
+            observers.Frames?.OnError(error);
+        }
+
+        public void ReleasePendingWork()
+        {
+            buffer.Clear();
+            commits.Clear();
+            dispatches.Clear();
+            foreach (var g in groups)
+                foreach (var worker in g.Workers) worker.Work = null;
+        }
+
+        private void Emit(IObserver<TraceEvent>? observer, string kind, string text, Group? group = null,
+            LogEntry? entry = null) => observer?.OnNext(new(time, kind, text, group?.Index, entry));
+
         private static string Address(LogEntry entry) => $"P{entry.Partition}@{entry.Offset}";
         private static string Member(Group group, int consumer) => $"G{group.Index}.C{consumer}";
 
-        private Message Origin()
-        {
-            const string keys = "DABCDABC";
-            var key = config.Keys == "single" || config.Keys == "hot" && external % 10 < 8
-                ? "A" : keys[external % keys.Length].ToString();
-            return new(key, ++external, time);
-        }
-
-        private void FeedProducer()
-        {
-            tokens += config.Rate;
-            var arrivals = tokens / 10 + (time == 30 ? config.Burst : 0);
-            tokens %= 10;
-            for (var i = 0; i < arrivals; i++)
-            {
-                var message = Origin();
-                buffer.Add(message);
-                Emit("input", $"Вход · операция #{message.Operation} · {message.Key}");
-                if (buffer.Count >= config.Batch) Flush("size", "размер");
-            }
-            if (buffer.Count > 0 && time >= buffer[0].AcceptedAt + config.Linger) Flush("linger", "linger");
-        }
-
         private void Flush(string cause, string label)
         {
-            Emit("flush", $"Flush {buffer.Count} · {label}");
-            foreach (var message in buffer) producer.OnNext(new(message, cause));
+            Emit(observers.Producer, "flush", $"Flush {buffer.Count} · {label}");
+            foreach (var message in buffer) Append(new(message, cause));
             buffer.Clear();
         }
 
-        private void Append(Publication publication)
+        private void Append(Publication publication, int? partition = null, int? publishedAt = null)
         {
-            var (m, cause) = publication;
-            var partition = Route(m.Key, logs.Count);
-            var entry = new LogEntry(++serial, "orders", partition, logs[partition].Count, time, cause,
-                m.Key, m.Operation, m.AcceptedAt, m.Phase, m.Attempt, m.Target);
-            logs[partition].Add(entry);
+            var (message, cause) = publication;
+            var target = partition ?? Route(message.Key, logs.Count);
+            var entry = new LogEntry(++serial, "orders", target, logs[target].Count, publishedAt ?? time, cause,
+                message.Key, message.Operation, message.AcceptedAt, message.Phase, message.Attempt, message.Target);
+            logs[target].Add(entry);
             if (cause == "saga") phasePublished++;
             if (cause == "retry") retryPublished++;
-            Emit("publish", $"M{entry.Id} ({entry.Key}) записано в {Address(entry)}", entry: entry);
+            observers.Log?.OnNext(new(entry.Time, "publish", $"M{entry.Id} ({entry.Key}) записано в {Address(entry)}", Entry: entry));
         }
 
         private void RestoreOffset(Group g, int p, int offset)
         {
             if (!g.Cursors.TryGetValue(p, out var cursor))
             {
-                Emit("restore", $"P{p}: restore недоступен для текущей подписки", g);
+                Emit(observers.Settings, "restore", $"P{p}: restore недоступен для текущей подписки", g);
                 return;
             }
             var next = Math.Clamp(offset, 0, logs[p].Count);
@@ -232,7 +298,7 @@ public static class KafkaModel
             if (next > previous) g.Skipped += next - previous;
             var direction = next > previous ? $" · skip {next - previous}" : next < previous ? " · replay" : "";
             var bounded = next != offset ? $" · до конца лога (запрошено {offset})" : "";
-            Emit("restore", $"P{p}: offset {previous} → {next}{direction}{bounded}", g);
+            Emit(observers.Settings, "restore", $"P{p}: offset {previous} → {next}{direction}{bounded}", g);
         }
 
         private void Reconcile(Group g, int count, bool initial)
@@ -259,7 +325,7 @@ public static class KafkaModel
             g.Distinct.Clear();
             var reset = resets.Count > 0 ? $" · восстановление {string.Join(", ", resets)}" : "";
             if (count > 0 || !initial)
-                Emit("assignment", $"g{g.Generation} · {count} подключено, {g.Workers.Count(w => w.Partitions.Length > 0)} назначено{reset}", g);
+                Emit(observers.Consumers, "assignment", $"g{g.Generation} · {count} подключено, {g.Workers.Count(w => w.Partitions.Length > 0)} назначено{reset}", g);
         }
 
         private void Interrupt(Group g, Consumer worker)
@@ -267,7 +333,7 @@ public static class KafkaModel
             if (worker.Work is not { } job) return;
             worker.Work = null;
             job.Interrupted = time;
-            Emit("interrupt", $"{Member(g, worker.Index)} освободил {Address(job.Entry)} до завершения handler", g, job.Entry);
+            Emit(observers.Consumers, "interrupt", $"{Member(g, worker.Index)} освободил {Address(job.Entry)} до завершения handler", g, job.Entry);
         }
 
         private void Finish(Group g, Consumer worker, List<Publication> effects)
@@ -280,32 +346,32 @@ public static class KafkaModel
             if (job.Filtered)
             {
                 g.Skipped++;
-                Emit("filter", $"{Address(entry)} пропущено проекцией", g, entry);
+                Emit(observers.Consumers, "filter", $"{Address(entry)} пропущено проекцией", g, entry);
             }
             else
             {
                 g.Completions.Add(new(time - job.Start, time - entry.AcceptedAt));
-                var failure = job.TimedOut || g.Index == 0 && config.Failure > 0 && (entry.Operation + entry.Phase - 1) % config.Failure == 0;
+                var failure = job.TimedOut || g.Index == 0 && policy.Failure > 0 && (entry.Operation + entry.Phase - 1) % policy.Failure == 0;
                 var detail = job.TimedOut ? "таймаут" : failure ? "ошибка handler" : "handler завершён";
-                Emit(failure ? "failure" : "complete", $"{Member(g, worker.Index)} · {Address(entry)} · {detail}", g, entry);
+                Emit(observers.Consumers, failure ? "failure" : "complete", $"{Member(g, worker.Index)} · {Address(entry)} · {detail}", g, entry);
                 if (failure) QueueRetry(g, entry);
-                else if (g.Index == 0 && config.Workflow != "plain" && entry.Phase < 3)
+                else if (g.Index == 0 && policy.Workflow != "plain" && entry.Phase < 3)
                 {
-                    var key = config.Workflow == "rekey" ? $"{entry.Key}{entry.Phase + 1}" : entry.Key;
+                    var key = policy.Workflow == "rekey" ? $"{entry.Key}{entry.Phase + 1}" : entry.Key;
                     effects.Add(new(new(key, entry.Operation, entry.AcceptedAt, entry.Phase + 1, Target: g.Index), "saga"));
                 }
                 else g.Successes++;
             }
-            commits.Add(new(time + config.Commit, g, worker.Index, entry, job.Generation, entry.Offset + 1));
+            commits.Add(new(time + policy.Commit, g, worker.Index, entry, job.Generation, entry.Offset + 1));
         }
 
         private void QueueRetry(Group g, LogEntry entry)
         {
-            var exhausted = entry.Attempt >= config.Retries;
+            var exhausted = entry.Attempt >= policy.Retries;
             var topic = exhausted ? "dlq" : "retry";
             var offset = exhausted ? dlq++ : retry++;
-            Emit(topic, $"{Address(entry)} · операция #{entry.Operation}, попытка {entry.Attempt + 1} → {topic.ToUpperInvariant()}@{offset}", g, entry);
-            if (!exhausted) dispatches.Add(new(time + config.RetryDelay,
+            Emit(observers.Retry, topic, $"{Address(entry)} · операция #{entry.Operation}, попытка {entry.Attempt + 1} → {topic.ToUpperInvariant()}@{offset}", g, entry);
+            if (!exhausted) dispatches.Add(new(time + policy.RetryDelay,
                 new(entry.Key, entry.Operation, entry.AcceptedAt, entry.Phase, entry.Attempt + 1, g.Index)));
         }
 
@@ -332,7 +398,7 @@ public static class KafkaModel
                     "duplicate" => "commit уже сохранён",
                     _ => "commit за пределами обработанного префикса"
                 };
-                Emit(status == "accepted" ? "commit" : "rejected", $"P{entry.Partition} → {commit.Next} · {detail}", g, entry);
+                Emit(observers.Commits, status == "accepted" ? "commit" : "rejected", $"P{entry.Partition} → {commit.Next} · {detail}", g, entry);
             }
         }
 
@@ -349,38 +415,39 @@ public static class KafkaModel
                 var entry = logs[p][offset];
                 worker.NextPartition = (slot + 1) % owned.Length;
                 var project = g.Index == 0 && entry.Target is null;
-                var filtered = entry.Target is int target && target != g.Index || project && (config.Strategy switch
+                var filtered = entry.Target is int target && target != g.Index || project && (policy.Strategy switch
                 {
                     "filter" => entry.Key != "A",
                     "sample" => entry.Operation % 3 != 0,
                     "distinct" => entry.Key == g.Distinct.GetValueOrDefault(p),
                     _ => false
                 });
-                if (project && config.Strategy == "distinct") g.Distinct[p] = entry.Key;
+                if (project && policy.Strategy == "distinct") g.Distinct[p] = entry.Key;
                 var replay = !g.Received.Add(entry.Id);
                 if (replay) g.Replay++;
-                var duration = g.Index == 1 ? Math.Max(2, config.Duration / 2) : config.Duration;
-                var timedOut = !filtered && config.Timeout > 0 && duration > config.Timeout;
-                var job = new Delivery(g.Index, worker.Index, time, time + (filtered ? 1 : timedOut ? config.Timeout : duration),
+                var duration = g.Index == 1 ? Math.Max(2, policy.Duration / 2) : policy.Duration;
+                var timedOut = !filtered && policy.Timeout > 0 && duration > policy.Timeout;
+                var job = new Delivery(g.Index, worker.Index, time, time + (filtered ? 1 : timedOut ? policy.Timeout : duration),
                     g.Generation, replay, timedOut, filtered, entry);
                 worker.Work = job;
                 deliveries.Add(job);
-                Emit(replay ? "replay" : "receive", $"{Member(g, worker.Index)} получил {Address(entry)} · M{entry.Id}{(replay ? " повторно" : "")}", g, entry);
+                Emit(observers.Consumers, replay ? "replay" : "receive", $"{Member(g, worker.Index)} получил {Address(entry)} · M{entry.Id}{(replay ? " повторно" : "")}", g, entry);
                 return;
             }
         }
 
-        private Frame Snapshot()
+        private Frame Snapshot(bool countForUtilization)
         {
             var keyOwners = new Dictionary<string, HashSet<(int Group, int Owner)>>();
             var globalWorkers = new HashSet<(int Group, int Owner)>();
-            var groupFrames = groups.Select(g => SnapshotGroup(g, keyOwners, globalWorkers)).ToArray();
+            var groupFrames = groups.Select(g => SnapshotGroup(g, keyOwners, globalWorkers, countForUtilization)).ToArray();
             return new(time, logs.Count, logs.Select(l => l.Count).ToArray(), groupFrames,
-                external - config.Warm, serial, buffer.Count, phasePublished, retryPublished, retry, dlq,
+                arrivals, serial, buffer.Count, phasePublished, retryPublished, retry, dlq,
                 keyOwners.Values.Any(s => s.Count > 1), globalWorkers.Count > 1, groupFrames.Any(g => g.HasIdle));
         }
 
-        private GroupFrame SnapshotGroup(Group g, Dictionary<string, HashSet<(int, int)>> globalKeys, HashSet<(int, int)> globalWorkers)
+        private GroupFrame SnapshotGroup(Group g, Dictionary<string, HashSet<(int, int)>> globalKeys, HashSet<(int, int)> globalWorkers,
+            bool countForUtilization)
         {
             int lag = 0, backlog = 0, window = 0;
             var keys = new Dictionary<string, HashSet<int>>();
@@ -405,7 +472,7 @@ public static class KafkaModel
             }
             var assigned = g.Workers.Count(w => w.Partitions.Length > 0);
             var busy = g.Workers.Count(w => w.Work is { Filtered: false });
-            if (time < End) { g.BusyTicks += busy; g.AssignedTicks += assigned; }
+            if (countForUtilization) { g.BusyTicks += busy; g.AssignedTicks += assigned; }
             return new(g.Config.Name, g.Generation, g.Count, assigned, busy, g.Count - assigned,
                 lag, backlog, window, new(g.Cursors), keys.Values.Any(s => s.Count > 1), workers.Count > 1, g.Count > assigned,
                 g.Workers.Select(w => new WorkerFrame(w.Index, w.Partitions, w.Work)).ToArray(),
@@ -421,10 +488,10 @@ public static class KafkaModel
         }
     }
 
-    private sealed class Sink<T>(Action<T> next) : IObserver<T>
+    private sealed class Sink<T>(Action<T> next, Action complete, Action<Exception> fail) : IObserver<T>
     {
         public void OnNext(T value) => next(value);
-        public void OnError(Exception error) => throw error;
-        public void OnCompleted() { }
+        public void OnError(Exception error) => fail(error);
+        public void OnCompleted() => complete();
     }
 }
