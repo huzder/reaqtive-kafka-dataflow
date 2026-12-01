@@ -1,0 +1,26 @@
+.import-launch-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:9px; margin-bottom:12px; }
+.import-launch-row h2 { margin:0; }
+.import-launch-row p { font-size:.88rem; color:var(--muted); }
+.import-panel { padding:15px; display:grid; gap:12px; overflow-wrap:anywhere; }
+#import-summary { white-space:pre-line; font:.86rem/1.6 var(--mono); }
+#import-note { font-size:.87rem; color:var(--muted); }
+#import-source { font-size:.87rem; }
+#import-failure { display:grid; gap:8px; }
+#import-progress { padding:9px 16px 2px; }
+.import-process-row { margin-bottom:10px; }
+.import-process-row p { font-size:.85rem; color:var(--muted); margin-bottom:5px; }
+.import-phase-list { display:flex; overflow:auto; gap:5px; }
+.import-phase { flex:1 0 140px; text-align:left; background:#f0f3f8; color:var(--ink); padding:7px; border:1px solid #d1dbe9; border-radius:5px; font-size:.84rem; }
+.import-phase span { display:block; font-size:.78rem; color:var(--muted); margin-top:4px; }
+.import-phase.phase-start { background:#e2edff; border-color:#82abf8; }
+.import-phase.phase-complete { background:#e3f5ec; border-color:#7bcaac; }
+.import-phase.phase-failure { background:#fde8e9; border-color:#e48c98; }
+.import-phase.compensate { background:#f1e8ff; border-color:#bd98f1; }
+.timeline .import-lane { font:12px var(--mono); }
+.timeline .import-block-text { fill:#172842; font:11px var(--mono); }
+.timeline [data-import-time] { cursor:pointer; }
+.import-topic { font:700 .96rem var(--mono); color:#29496d; margin:9px 0 3px; }
+.import-event { display:grid; grid-template-columns:75px 100px 1fr; gap:7px; padding:5px 0; border-bottom:1px solid var(--line); align-items:start; font-size:.84rem; }
+.import-event button { background:#edf2ff; color:#214da5; border:0; border-radius:4px; font:650 .77rem var(--mono); padding:4px; }
+.import-event>span { font:.75rem var(--mono); color:var(--muted); overflow-wrap:anywhere; }
+@media(max-width:540px) { .import-event {grid-template-columns:63px 1fr;} .import-event>span {display:none;} }

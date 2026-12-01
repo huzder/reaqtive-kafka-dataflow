@@ -1,0 +1,70 @@
+.topbar nav a { white-space: nowrap; border-bottom: 2px solid transparent; padding: 19px 0 17px; }
+.topbar nav a[aria-current="page"] { color: #fff; border-color: #82bcff; }
+.lab-intro { margin-bottom: 22px; }
+.lab-intro h1 { font-size: clamp(2rem,4vw,3.35rem); letter-spacing: -.055em; line-height: 1.12; margin-bottom: 8px; }
+.lab-intro p, .lab-note, .symptom p { color: var(--muted); max-width: 760px; }
+.lab-grid { display: grid; grid-template-columns: minmax(285px, 340px) minmax(0,1fr); gap: 18px; align-items: start; }
+.lab-card { padding: 16px; }
+.lab-card h2 { margin-bottom: 10px; }
+.lab-results { min-width: 0; display: grid; gap: 14px; }
+.lab-card label { display: grid; gap: 4px; font-size: .875rem; color: var(--muted); min-width: 0; }
+.lab-card label.check { display: flex; align-items: start; gap: 7px; color: var(--ink); }
+.lab-card label.check input { margin-top: 3px; flex: none; }
+.phase-row { padding: 9px; background: #f7f9fc; border: 1px solid #e6edf6; border-radius: 8px; margin-bottom: 8px; }
+.phase-top, .phase-meta { display: grid; gap: 7px; }
+.phase-top { grid-template-columns: minmax(0,1fr) auto; align-items: end; margin-bottom: 7px; }
+.phase-meta { grid-template-columns: 72px minmax(0,1fr); }
+.phase-actions { display: flex; gap: 3px; }
+.phase-actions .button { padding: 6px 0; min-width: 24px; }
+.lab-details { margin-top: 14px; }
+.lab-details summary { padding-left: 0; }
+.lab-fields { display: grid; gap: 10px; }
+.variant-choices { margin: 12px 0; display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 7px; }
+.variant-pick { padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: #fff; text-align: left; color: var(--ink); font-size: .875rem; line-height: 1.32; overflow-wrap: anywhere; }
+.variant-pick[aria-pressed="true"] { background: #eaf0ff; border-color: #789bea; }
+.variant-pick:hover { border-color: #789bea; }
+.variant-pick span { display: block; color: var(--muted); font: .73rem/1.4 var(--mono); margin-top: 3px; }
+.phase-flow { list-style: none; margin: 0; padding: 8px; display: flex; gap: 8px; overflow-x: auto; border-radius: 8px; background: #172842; }
+.phase-flow li { flex: 1 0 145px; padding: 7px; border-radius: 5px; background: #263f61; color: #f3f7ff; font-size: .85rem; min-width: 0; overflow-wrap: anywhere; }
+.phase-flow code, .phase-flow span { display: block; margin-top: 3px; color: #c9dcf4; font-size: .76rem; }
+.tradeoffs { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 10px 0 0; }
+.tradeoffs dt, .failure-list dt { font-weight: 700; margin-bottom: 2px; }
+.tradeoffs dd, .failure-list dd { margin: 0; color: var(--muted); font-size: .9rem; }
+.failure-list { display: grid; gap: 9px; margin: 0; }
+.failure-list div + div { border-top: 1px solid var(--line); padding-top: 7px; }
+.stream-card { max-width: 1120px; }
+.stream-menu { max-width: 480px; margin-bottom: 15px; }
+.symptom .intervention { color: var(--accent-dark); font-weight: 650; margin-top: 5px; }
+.stream-data { display: grid; grid-template-columns: minmax(0,1.55fr) minmax(270px,1fr); gap: 15px; align-items: start; margin-top: 12px; }
+.stream-plot { color: #e8f1ff; background: #172842; border-radius: 8px; padding: 4px 8px 8px; overflow: auto; }
+.stream-plot svg { display: block; width: 100%; min-width: 320px; }
+.stream-plot svg line { stroke: #385575; }
+.stream-plot svg text { font: 13px var(--mono); fill: #bdcde6; }
+.stream-plot svg .plot-title { fill: #e4eefc; }
+.stream-plot polyline { fill: none; stroke-linejoin: round; }
+.plot-key { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; font-size: .82rem; }
+.plot-key::before { content: ""; width: 20px; border-top: 2px solid #70e4b5; }
+.before-key::before { border-top: 2px dashed #ffc081; }
+.metric-box { min-width: 0; overflow: auto; }
+.metric-box p { color: var(--muted); font-size: .83rem; }
+.metric-box .comparison-table { white-space: normal; }
+.metric-box .comparison-table td { white-space: nowrap; }
+.stream-lesson { margin-top: 12px; border-left: 3px solid #789bea; padding: 4px 8px; color: var(--muted); }
+@media(max-width:950px) {
+  .lab-grid { grid-template-columns: 1fr; }
+  #phase-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(230px,1fr)); gap: 8px; }
+}
+@media(max-width:700px) {
+  .stream-data { grid-template-columns: 1fr; }
+  .variant-choices { grid-template-columns: 1fr 1fr; }
+}
+@media(max-width:540px) {
+  .topbar nav { gap: 8px; }
+  .topbar nav a { white-space: normal; padding: 9px 0 7px; }
+  .topbar .brand { white-space: nowrap; }
+  .top-inner { gap: 8px; }
+  .lab-card { padding: 12px; }
+  .tradeoffs { grid-template-columns: 1fr; }
+}
+.route-example { margin: 3px 0 6px; color: var(--muted); font-size: .83rem; }
+.sim-guide-link { display: inline-block; font-size: .87rem; margin-top: 8px; }
