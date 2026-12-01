@@ -1,0 +1,13 @@
+{
+  "order": 1,
+  "settings": {
+    "operator": "Throttle",
+    "fixture": "bursts",
+    "parameter": "Интервал, мс",
+    "min": 100,
+    "max": 1000,
+    "step": 50,
+    "value": 400,
+    "time": 950
+  }
+}

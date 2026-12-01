@@ -1,0 +1,13 @@
+{
+  "order": 6,
+  "settings": {
+    "operator": "Map",
+    "fixture": "bursts",
+    "parameter": "Множитель",
+    "min": 1,
+    "max": 8,
+    "step": 1,
+    "value": 2,
+    "time": 950
+  }
+}

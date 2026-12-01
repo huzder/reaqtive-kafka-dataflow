@@ -1,13 +1,21 @@
 @implements IDisposable
 
+@inherits ScenarioTab<Config>
+
+@if (Catalog.Count == 0 || CatalogError is not null)
+{
+    <ScenarioStatus Error="CatalogError" />
+}
+else
+{
 <section>
     <h2>Настройки симуляции</h2>
     <div class="controls">
         <label>Сценарий
             <select @bind="preset" @bind:after="LoadPreset">
-                @foreach (var (id, label) in Presets)
+                @foreach (var scenario in Catalog)
                 {
-                    <option value="@id">@label</option>
+                    <option value="@scenario.Id">@scenario.Title</option>
                 }
             </select>
         </label>
@@ -22,6 +30,7 @@
         <button type="button" disabled="@(State.Tick == KafkaModel.End)" @onclick="ChangeNext">Сменить на следующем шаге</button>
         <button type="button" @onclick="() => Send(s => s with { Baseline = s.Run })">Запомнить для сравнения</button>
     </div>
+    <p class="scenario-description">@Catalog.First(item => item.Id == preset).Description</p>
     <details>
         <summary>Группы, восстановление и обработка</summary>
         <div class="controls">
@@ -168,23 +177,20 @@
     <p>Processing указывает следующую запись после handler. Committed — сохранённый offset для восстановления. Внутри группы у партиции один владелец.</p>
 </details>
 
+}
+
 @code {
+    protected override string TabFolder => "Simulation";
     [Parameter, EditorRequired] public WorkbenchState State { get; set; } = null!;
     [Parameter, EditorRequired] public Action<Func<WorkbenchState, WorkbenchState>> Dispatch { get; set; } = null!;
 
-    private static readonly (string, string)[] Presets =
-    [
-        ("rebalance", "Ребаланс до commit"), ("sequence", "Один consumer"), ("idle", "Лишние consumers"),
-        ("replay", "Replay и skip"), ("routing", "Расширение топика"), ("groups", "Две группы"),
-        ("hot", "Горячая партиция"), ("retry", "Saga, retry и DLQ")
-    ];
     private static readonly (Perspective, string)[] Views =
     [
         (Perspective.Dataflow, "Dataflow"), (Perspective.Ordering, "Ordering"),
         (Perspective.Lag, "Lag"), (Perspective.Recovery, "Saga / Retry")
     ];
 
-    private string preset = "rebalance", eventKind = "", logScope = "tail";
+    private string preset = "", eventKind = "", logScope = "tail";
     private string workflow = "", strategy = "", keys = "", workerSubscription = "", auditSubscription = "";
     private int partitions, afterPartitions, rate, batch, linger, commit, workers, afterWorkers, auditWorkers, afterAuditWorkers;
     private int changeAt, warm, duration, timeout, restoreAt, restoreGroup, restorePartition, restoreOffset;
@@ -196,7 +202,11 @@
     private Frame Current => State.Run.Frames[State.Tick];
     private GroupFrame CurrentGroup => Current.Groups[State.Group];
 
-    protected override void OnInitialized() => Edit(State.Config);
+    protected override void OnCatalogLoaded()
+    {
+        preset = Catalog[0].Id;
+        LoadPreset();
+    }
 
     protected override void OnParametersSet()
     {
@@ -207,7 +217,7 @@
 
     private void LoadPreset()
     {
-        var config = ScenarioPresets.Create(preset);
+        var config = Catalog.First(item => item.Id == preset).Settings;
         Edit(config);
         Stop();
         Send(s => s.Load(config));
@@ -299,6 +309,12 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        if (firstRender)
+        {
+            await base.OnAfterRenderAsync(firstRender);
+            return;
+        }
+
         if (!Active || !playing || pendingStep is not null) return;
 
         using var step = new CancellationTokenSource();

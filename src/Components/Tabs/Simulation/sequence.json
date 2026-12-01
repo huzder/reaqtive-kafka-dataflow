@@ -1,0 +1,42 @@
+{
+  "order": 1,
+  "settings": {
+    "partitions": 4,
+    "afterPartitions": 4,
+    "changeAt": -1,
+    "warm": 8,
+    "batch": 1,
+    "linger": 5,
+    "groups": [
+      {
+        "name": "orders-worker",
+        "before": 1,
+        "after": 1,
+        "subscription": "all",
+        "offsets": {}
+      },
+      {
+        "name": "audit",
+        "before": 0,
+        "after": 0,
+        "subscription": "all",
+        "offsets": {}
+      }
+    ],
+    "commit": 0,
+    "duration": 12,
+    "timeout": 0,
+    "strategy": "identity",
+    "workflow": "plain",
+    "failure": 0,
+    "retries": 2,
+    "retryDelay": 10,
+    "rate": 2,
+    "burst": 0,
+    "keys": "uniform",
+    "restoreAt": -1,
+    "restoreGroup": 0,
+    "restorePartition": 0,
+    "restoreOffset": 0
+  }
+}

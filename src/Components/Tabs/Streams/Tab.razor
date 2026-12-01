@@ -1,16 +1,25 @@
+@inherits ScenarioTab<StreamSettings>
+
+@if (Catalog.Count == 0 || CatalogError is not null)
+{
+    <ScenarioStatus Error="CatalogError" />
+}
+else
+{
 <section>
     <div class="heading">
         <h2>Проблемы обработки потока</h2>
         <button type="button" class="primary" @onclick="() => OpenTrace.InvokeAsync(result.Trace)">Загрузить в симулятор</button>
     </div>
     <label>Типовая проблема
-        <select @bind="problem" @bind:after="Compare">
-            @foreach (var item in Enum.GetValues<StreamProblem>())
+        <select @bind="preset" @bind:after="Compare">
+            @foreach (var scenario in Catalog)
             {
-                <option value="@item">@StreamExperiments.Title(item)</option>
+                <option value="@scenario.Id">@scenario.Title</option>
             }
         </select>
     </label>
+    <p class="scenario-description">@Catalog.First(item => item.Id == preset).Description</p>
     <p>@result.Change</p>
     <svg viewBox="0 0 800 180" role="img" aria-label="@result.Axis">
         <g><text x="12" y="18">@result.Axis</text></g>
@@ -30,13 +39,27 @@
     </div>
 </section>
 
+}
+
 @code {
+    protected override string TabFolder => "Streams";
     [Parameter] public EventCallback<ExperimentTrace> OpenTrace { get; set; }
 
-    private StreamProblem problem;
+    private string preset = "";
     private StreamComparison result = null!;
-    protected override void OnInitialized() => Compare();
-    private void Compare() => result = StreamExperiments.Compare(problem);
+
+    protected override void OnCatalogLoaded()
+    {
+        preset = Catalog[0].Id;
+        Compare();
+    }
+
+    private void Compare()
+    {
+        var scenario = Catalog.First(item => item.Id == preset);
+        var comparison = StreamExperiments.Compare(scenario.Settings.Problem);
+        result = comparison with { Title = scenario.Title, Trace = comparison.Trace with { Title = scenario.Title } };
+    }
     private string Points(int[] values)
     {
         var peak = Math.Max(1, Math.Max(result.Before.Max(), result.After.Max()));

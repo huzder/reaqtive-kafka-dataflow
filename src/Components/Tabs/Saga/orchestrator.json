@@ -1,0 +1,32 @@
+{
+  "order": 5,
+  "settings": {
+    "phases": [
+      {
+        "name": "Зарезервировать товар",
+        "duration": 10,
+        "effect": "Compensate"
+      },
+      {
+        "name": "Списать оплату",
+        "duration": 80,
+        "effect": "Compensate"
+      },
+      {
+        "name": "Подтвердить заказ",
+        "duration": 10,
+        "effect": "External"
+      }
+    ],
+    "partitions": 4,
+    "ordered": false,
+    "commit": "After",
+    "retry": "Bounce",
+    "budget": 2,
+    "retryPublicationOnly": false,
+    "failurePhase": -1,
+    "failure": "Handler",
+    "failures": 1,
+    "variant": "Orchestrator"
+  }
+}

@@ -1,23 +1,31 @@
+@inherits ScenarioTab<OperatorSettings>
+
+@if (Catalog.Count == 0 || CatalogError is not null)
+{
+    <ScenarioStatus Error="CatalogError" />
+}
+else
+{
 <section>
     <div class="heading">
         <h2>Реактивные операторы поверх Kafka</h2>
-        <button type="button" class="primary" @onclick="() => OpenTrace.InvokeAsync(result.Trace(Current.Label))">Загрузить в симулятор</button>
+        <button type="button" class="primary" @onclick="() => OpenTrace.InvokeAsync(result.Trace(current.Title))">Загрузить в симулятор</button>
     </div>
     <nav aria-label="Оператор">
-        @foreach (var item in Options)
+        @foreach (var item in Catalog)
         {
-            <button type="button" aria-pressed="@(item == Current ? "true" : "false")" @onclick="() => Select(item)">@item.Label</button>
+            <button type="button" aria-pressed="@(item == current ? "true" : "false")" @onclick="() => Select(item)">@item.Title</button>
         }
     </nav>
-    <p>@Current.Description</p>
+    <p>@current.Description</p>
     <div class="controls">
         <label>Входной поток <select @bind="fixture" @bind:after="Run">
             <option value="bursts">Два ключа, всплески и паузы</option><option value="continuous">Частый A, редкий B</option>
         </select></label>
-        @if (Current.Step > 0)
+        @if (current.Settings.Step > 0)
         {
-            <label>@Current.Parameter
-                <input type="number" min="@Current.Min" max="@Current.Max" step="@Current.Step" @bind="value" @bind:after="Run" />
+            <label>@current.Settings.Parameter
+                <input type="number" min="@current.Settings.Min" max="@current.Settings.Max" step="@current.Settings.Step" @bind="value" @bind:after="Run" />
             </label>
         }
     </div>
@@ -56,43 +64,31 @@
     </details>
 </section>
 
+}
+
 @code {
+    protected override string TabFolder => "Operators";
     [Parameter] public EventCallback<ExperimentTrace> OpenTrace { get; set; }
 
-    private sealed record Option(ProjectionOperator Operator, string Label, string Description, string Parameter = "", int Min = 0,
-        int Max = 0, int Step = 0, int Default = 0);
-
-    private static readonly Option[] Options =
-    [
-        new(ProjectionOperator.Debounce, "Debounce", "Последнее значение каждого ключа после паузы.", "Пауза, мс", 100, 1000, 50, 300),
-        new(ProjectionOperator.Throttle, "Throttle first", "Первое значение ключа за интервал.", "Интервал, мс", 100, 1000, 50, 400),
-        new(ProjectionOperator.Sample, "Sample", "Снимок последнего значения ключа на границе окна.", "Период, мс", 100, 1000, 50, 500),
-        new(ProjectionOperator.Buffer, "Buffer", "Пакет всех значений ключа за окно.", "Окно, мс", 100, 1000, 50, 500),
-        new(ProjectionOperator.Reduce, "Reduce", "Сумма значений ключа на границе окна.", "Окно, мс", 100, 1000, 50, 500),
-        new(ProjectionOperator.Scan, "Scan", "Накопленная сумма ключа после каждого сообщения."),
-        new(ProjectionOperator.Map, "Map", "Умножение значения с сохранением исходного offset.", "Множитель", 1, 8, 1, 2),
-        new(ProjectionOperator.Filter, "Filter", "Значения ниже порога отмечаются как пропущенные.", "Порог ≥", 0, 80, 1, 20)
-    ];
-
-    private Option Current = Options[0];
-    private string fixture = "bursts";
-    private int value = Options[0].Default, time = 950;
+    private Scenario<OperatorSettings> current = null!;
+    private string fixture = "";
+    private int value, time;
     private ProjectionRun result = null!;
 
-    protected override void OnInitialized() => Run();
+    protected override void OnCatalogLoaded() => Select(Catalog[0]);
 
-    private void Select(Option option)
+    private void Select(Scenario<OperatorSettings> scenario)
     {
-        Current = option;
-        value = option.Default;
+        current = scenario;
+        (fixture, value, time) = (scenario.Settings.Fixture, scenario.Settings.Value, scenario.Settings.Time);
         Run();
     }
 
     private void Run()
     {
-        if (Current.Step > 0)
-            value = Math.Clamp(value, Current.Min, Current.Max) / Current.Step * Current.Step;
-        result = OperatorExperiment.Run(Current.Operator, fixture == "continuous", value);
+        if (current.Settings.Step > 0)
+            value = Math.Clamp(value, current.Settings.Min, current.Settings.Max) / current.Settings.Step * current.Settings.Step;
+        result = OperatorExperiment.Run(current.Settings.Operator, fixture == "continuous", value);
     }
 
     private static int X(int time) => 62 + time * 720 / OperatorExperiment.Horizon;

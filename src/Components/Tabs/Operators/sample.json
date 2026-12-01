@@ -1,0 +1,13 @@
+{
+  "order": 2,
+  "settings": {
+    "operator": "Sample",
+    "fixture": "bursts",
+    "parameter": "Период, мс",
+    "min": 100,
+    "max": 1000,
+    "step": 50,
+    "value": 500,
+    "time": 950
+  }
+}
