@@ -26,7 +26,11 @@ dotnet test Src/KafkaDataflow.Tests/KafkaDataflow.Tests.csproj
 
 ## GitHub Pages
 
-В **Settings → Pages → Build and deployment → Source** выберите **GitHub Actions**. После мержа в основную ветку (в этом репозитории это `main`) workflow проверяет тесты, публикует автономный WASM и передаёт `wwwroot` в GitHub Pages. Готовые файлы хранятся в артефакте Actions.
+В **Settings → Pages → Build and deployment → Source** выберите **GitHub Actions**.
+
+1. После мержа PR в основную ветку workflow **Tag merged pull requests** ставит следующий минорный тег на коммит мержа. Если тегов ещё нет, первый тег будет `v0.1.0`. Теги сами по себе деплой не запускают.
+2. Для выпуска откройте **Actions → Deploy latest release to GitHub Pages → Run workflow** и оставьте выбранной основную ветку. Workflow сам выбирает самый свежий по версии тег на этой ветке, проверяет тесты и разворачивает сборку именно этого тега.
+3. После успешного деплоя GitHub Release получает список всех коммитов между предыдущим опубликованным релизом и выпущенным тегом. Для первого релиза берётся история до этого тега. Пропущенные теги-кандидаты не обрывают changelog.
 
 Локально можно получить тот же статический результат:
 
