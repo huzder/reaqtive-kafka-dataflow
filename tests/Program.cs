@@ -206,6 +206,60 @@ Check("Blazor presets run through the standalone reactive model", () =>
     ScenarioPresets.Create("replay").Groups[0].Offsets.Clear();
     Require(ScenarioPresets.Create("replay").Groups[0].Offsets[0] == 2);
 });
+Check("operator experiments preserve provenance and commit only settled prefixes", () =>
+{
+    foreach (var op in Enum.GetValues<ProjectionOperator>())
+    {
+        var run = OperatorExperiment.Run(op, continuous: false, parameter: 500);
+        Require(run.Output.All(row => row.Sources.All(offset => run.Input[offset].Key == row.Key)));
+        Require(Enumerable.Range(1, OperatorExperiment.Horizon / OperatorExperiment.Step)
+            .All(t => run.CommittableAt(t * OperatorExperiment.Step) >= run.CommittableAt((t - 1) * OperatorExperiment.Step)));
+    }
+
+    var debounce = OperatorExperiment.Run(ProjectionOperator.Debounce, continuous: true, parameter: 300);
+    Require(debounce.Output.All(row => row.Key == "B"));
+    Require(debounce.CommittableAt(2600) < debounce.Input.Length);
+    var buffer = OperatorExperiment.Run(ProjectionOperator.Buffer, continuous: false, parameter: 500);
+    Require(buffer.Output.First(row => row.Key == "A").Sources.SequenceEqual([0, 1, 3]));
+});
+Check("stream comparisons preserve workload across intervention", () =>
+{
+    foreach (var problem in Enum.GetValues<StreamProblem>())
+    {
+        var comparison = StreamExperiments.Compare(problem);
+        Require(comparison.Before.Length == comparison.After.Length && comparison.Trace.Events.Count > 0);
+    }
+    var hol = StreamExperiments.Compare(StreamProblem.HeadOfLine);
+    Require(hol.Metrics[0].Before > hol.Metrics[0].After);
+    var buffer = StreamExperiments.Compare(StreamProblem.Buffer);
+    Require(buffer.Metrics[0].Before > buffer.Metrics[0].After && buffer.Metrics[0].After == 24);
+    var downstream = StreamExperiments.Compare(StreamProblem.Downstream);
+    Require(downstream.Metrics[0].Before == 3 && downstream.Metrics[0].After == 6);
+});
+Check("saga variants serialize each lane and handle injected failure", () =>
+{
+    SagaPhase[] phases =
+    [
+        new("reserve", 10, SagaEffect.Compensate), new("charge", 80, SagaEffect.Compensate),
+        new("confirm", 10, SagaEffect.External)
+    ];
+    foreach (var variant in Enum.GetValues<SagaVariant>())
+    foreach (var commit in Enum.GetValues<SagaCommit>())
+    foreach (var retry in Enum.GetValues<SagaRetry>())
+    {
+        var run = SagaExperiment.Run(new(phases, variant, 4, true, commit, retry, 2, true,
+            1, SagaFailure.Handler, 1));
+        Require(run.Events.Count(e => e.Kind is "saga-complete" or "saga-failed") == 3);
+        Require(run.Events.Any(e => e.Kind == "phase-failure"));
+        foreach (var lane in run.Intervals!.GroupBy(interval => interval.Lane))
+        {
+            var ordered = lane.OrderBy(interval => interval.Start).ToArray();
+            Require(ordered.Zip(ordered.Skip(1), (current, next) => current.End <= next.Start).All(ok => ok));
+        }
+        if (retry == SagaRetry.DeadLetter)
+            Require(run.Events.Any(e => e.Kind == "dlq") && run.Events.Any(e => e.Kind == "compensate"));
+    }
+});
 Console.WriteLine($"Verified {count} scenarios.");
 
 sealed class RecordingObserver<T>(Action<T>? record = null) : IObserver<T>

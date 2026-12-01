@@ -1,140 +1,49 @@
-@using Microsoft.AspNetCore.Components
-@using Microsoft.AspNetCore.Components.Web
+@implements IDisposable
 
-<main class="simulator">
+<main class="workbench">
     <header>
         <h1>Kafka Dataflow</h1>
-        <p>Партиции, группы потребителей и трейс обработки на виртуальной шкале.</p>
+        <nav aria-label="Разделы">
+            @foreach (var (tab, label) in Tabs)
+            {
+                <button type="button" aria-pressed="@(State.Tab == tab ? "true" : "false")"
+                        @onclick="() => Update(s => s with { Tab = tab })">@label</button>
+            }
+        </nav>
     </header>
 
-    <section class="controls" aria-label="Управление симуляцией">
-        <label>Сценарий
-            <select value="@scenario" @onchange="SelectScenario">
-                @foreach (var item in Scenarios)
-                {
-                    <option value="@item.Id">@item.Label</option>
-                }
-            </select>
-        </label>
-        <label>Сообщений в секунду
-            <input type="number" min="0" max="20" @bind="rate" />
-        </label>
-        <label>Размер батча
-            <input type="number" min="1" max="40" @bind="batch" />
-        </label>
-        <button type="button" @onclick="RunScenario">Запустить</button>
-    </section>
-
-    <section aria-labelledby="timeline-title">
-        <div class="section-heading">
-            <h2 id="timeline-title">Шкала времени</h2>
-            <output for="tick">@Milliseconds(Current.Time) мс</output>
+    <div hidden="@(State.Tab != WorkbenchTab.Simulator)">
+        @if (State.Imported is { } imported)
+        {
+            <TracePanel @key="imported" Trace="imported" Tick="State.TraceTime" TickChanged="Seek"
+                        Closed="() => Update(s => s with { Imported = null })" />
+        }
+        <div hidden="@(State.Imported is not null)">
+            <SimulationPanel State="State" Dispatch="Update"
+                             Active="@(State.Tab == WorkbenchTab.Simulator && State.Imported is null)" />
         </div>
-        <label class="time-label" for="tick">Тик симуляции</label>
-        <input id="tick" type="range" min="0" max="@(result.Frames.Length - 1)" @bind="tick" @bind:event="oninput" />
-        <div class="metrics">
-            <div>Партиции <strong>@Current.Partitions</strong></div>
-            <div>Опубликовано <strong>@Current.Published</strong></div>
-            <div>В буфере <strong>@Current.Buffered</strong></div>
-            <div>Retry <strong>@Current.Retry</strong></div>
-            <div>DLQ <strong>@Current.Dlq</strong></div>
-        </div>
-    </section>
-
-    <section aria-labelledby="groups-title">
-        <h2 id="groups-title">Группы потребителей</h2>
-        <div class="table-scroll">
-            <table>
-                <thead><tr><th>Группа</th><th>Поколение</th><th>Назначено</th><th>Занято</th><th>Lag</th><th>Replay</th></tr></thead>
-                <tbody>
-                    @foreach (var group in Current.Groups)
-                    {
-                        <tr><th scope="row">@group.Name</th><td>@group.Generation</td><td>@group.Assigned / @group.Count</td>
-                            <td>@group.Busy</td><td>@group.Lag</td><td>@group.Replay</td></tr>
-                    }
-                </tbody>
-            </table>
-        </div>
-    </section>
-
-    <section aria-labelledby="trace-title">
-        <div class="section-heading">
-            <h2 id="trace-title">Трейс</h2>
-            <label>События
-                <select @bind="eventKind">
-                    <option value="">Все</option>
-                    <option value="publish">Публикации</option>
-                    <option value="assignment">Назначения</option>
-                    <option value="commit">Commit</option>
-                    <option value="replay">Replay</option>
-                    <option value="retry">Retry</option>
-                    <option value="dlq">DLQ</option>
-                </select>
-            </label>
-        </div>
-        <div class="table-scroll">
-            <table>
-                <thead><tr><th>Время</th><th>Тип</th><th>Событие</th></tr></thead>
-                <tbody>
-                    @foreach (var entry in VisibleEvents)
-                    {
-                        <tr><td>@Milliseconds(entry.Time) мс</td><td><code>@entry.Kind</code></td><td>@entry.Description</td></tr>
-                    }
-                </tbody>
-            </table>
-        </div>
-    </section>
+    </div>
+    <div hidden="@(State.Tab != WorkbenchTab.Saga)"><SagaPanel OpenTrace="Import" /></div>
+    <div hidden="@(State.Tab != WorkbenchTab.Streams)"><StreamsPanel OpenTrace="Import" /></div>
+    <div hidden="@(State.Tab != WorkbenchTab.Operators)"><OperatorsPanel OpenTrace="Import" /></div>
 </main>
 
 @code {
-    private static readonly (string Id, string Label)[] Scenarios =
+    private static readonly (WorkbenchTab Tab, string Label)[] Tabs =
     [
-        ("rebalance", "Ребаланс до commit"),
-        ("sequence", "Один consumer"),
-        ("idle", "Лишние consumers"),
-        ("replay", "Replay и skip"),
-        ("routing", "Расширение топика"),
-        ("groups", "Две группы"),
-        ("hot", "Горячая партиция"),
-        ("retry", "Saga, retry и DLQ")
+        (WorkbenchTab.Simulator, "Симулятор"), (WorkbenchTab.Saga, "Сага"),
+        (WorkbenchTab.Streams, "Проблемы потока"), (WorkbenchTab.Operators, "Операторы")
     ];
 
-    private string scenario = "rebalance";
-    private string eventKind = "";
-    private int rate;
-    private int batch;
-    private int tick;
-    private RunResult result = null!;
+    private Workbench workbench = null!;
+    private WorkbenchState State => workbench.State;
 
-    private Frame Current => result.Frames[tick];
+    protected override void OnInitialized() => workbench = new(StateHasChanged);
 
-    private IEnumerable<TraceEvent> VisibleEvents => result.Events.AsEnumerable().Reverse()
-        .Where(entry => entry.Time <= Current.Time && (eventKind == "" || entry.Kind == eventKind))
-        .Take(40);
+    private void Update(Func<WorkbenchState, WorkbenchState> action) => workbench.Dispatch(action);
+    private void Seek(int tick) => Update(s => s with { TraceTime = tick });
+    private void Import(ExperimentTrace trace) =>
+        Update(s => s with { Imported = trace, TraceTime = 0, Tab = WorkbenchTab.Simulator });
 
-    protected override void OnInitialized() => LoadScenario();
-
-    private void SelectScenario(ChangeEventArgs args)
-    {
-        scenario = (string)args.Value!;
-        LoadScenario();
-    }
-
-    private void LoadScenario()
-    {
-        var config = ScenarioPresets.Create(scenario);
-        rate = config.Rate;
-        batch = config.Batch;
-        RunScenario();
-    }
-
-    private void RunScenario()
-    {
-        rate = Math.Clamp(rate, 0, 20);
-        batch = Math.Clamp(batch, 1, 40);
-        result = KafkaModel.Simulate(ScenarioPresets.Create(scenario) with { Rate = rate, Batch = batch });
-        tick = 0;
-    }
-
-    private static int Milliseconds(int tick) => tick * KafkaModel.TickMs;
+    public void Dispose() => workbench.Dispose();
 }

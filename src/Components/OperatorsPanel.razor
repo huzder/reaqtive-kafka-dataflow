@@ -1,0 +1,99 @@
+<section>
+    <div class="heading">
+        <h2>Реактивные операторы поверх Kafka</h2>
+        <button type="button" class="primary" @onclick="() => OpenTrace.InvokeAsync(result.Trace(Current.Label))">Загрузить в симулятор</button>
+    </div>
+    <nav aria-label="Оператор">
+        @foreach (var item in Options)
+        {
+            <button type="button" aria-pressed="@(item == Current ? "true" : "false")" @onclick="() => Select(item)">@item.Label</button>
+        }
+    </nav>
+    <p>@Current.Description</p>
+    <div class="controls">
+        <label>Входной поток <select @bind="fixture" @bind:after="Run">
+            <option value="bursts">Два ключа, всплески и паузы</option><option value="continuous">Частый A, редкий B</option>
+        </select></label>
+        @if (Current.Step > 0)
+        {
+            <label>@Current.Parameter
+                <input type="number" min="@Current.Min" max="@Current.Max" step="@Current.Step" @bind="value" @bind:after="Run" />
+            </label>
+        }
+    </div>
+    <svg viewBox="0 0 800 150" role="img" aria-label="Вход и выход оператора">
+        <g><text x="5" y="29">Вход A</text><text x="5" y="59">Вход B</text>
+            <text x="5" y="89">Выход A</text><text x="5" y="119">Выход B</text></g>
+        <line x1="@X(time)" x2="@X(time)" y1="10" y2="135" stroke="#fff" />
+        @foreach (var row in result.Input)
+        {
+            <circle cx="@X(row.Time)" cy="@(row.Key == "A" ? 25 : 55)" r="5" fill="#8fbeff"><title>@($"{row.Value} · raw@{row.Offset}")</title></circle>
+        }
+        @foreach (var row in result.Output)
+        {
+            <circle cx="@X(row.Time)" cy="@(row.Key == "A" ? 85 : 115)" r="5" fill="#92ddba"><title>@row.Value</title></circle>
+        }
+    </svg>
+    <label>Момент проверки offset <output>@time мс</output>
+        <input type="range" aria-label="Момент проверки offset" min="0" max="@OperatorExperiment.Horizon" step="@OperatorExperiment.Step" @bind="time" @bind:event="oninput" />
+    </label>
+    <p>Можно сохранить <strong>commit @result.CommittableAt(time)</strong>.</p>
+    <details>
+        <summary>Что произошло с каждой записью</summary>
+        <div class="table-scroll">
+            <table>
+                <thead><tr><th>Offset</th><th>Ключ</th><th>Значение</th><th>Результат к выбранному времени</th></tr></thead>
+                <tbody>
+                    @foreach (var row in result.Input.Where(row => row.Time <= time))
+                    {
+                        var decision = result.Decisions[row.Offset];
+                        <tr><td>@row.Offset</td><td>@row.Key</td><td>@row.Value</td>
+                            <td>@(decision is not null && decision.Time <= time ? $"{decision.Kind} · {decision.Time} мс" : "ожидает")</td></tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </details>
+</section>
+
+@code {
+    [Parameter] public EventCallback<ExperimentTrace> OpenTrace { get; set; }
+
+    private sealed record Option(ProjectionOperator Operator, string Label, string Description, string Parameter = "", int Min = 0,
+        int Max = 0, int Step = 0, int Default = 0);
+
+    private static readonly Option[] Options =
+    [
+        new(ProjectionOperator.Debounce, "Debounce", "Последнее значение каждого ключа после паузы.", "Пауза, мс", 100, 1000, 50, 300),
+        new(ProjectionOperator.Throttle, "Throttle first", "Первое значение ключа за интервал.", "Интервал, мс", 100, 1000, 50, 400),
+        new(ProjectionOperator.Sample, "Sample", "Снимок последнего значения ключа на границе окна.", "Период, мс", 100, 1000, 50, 500),
+        new(ProjectionOperator.Buffer, "Buffer", "Пакет всех значений ключа за окно.", "Окно, мс", 100, 1000, 50, 500),
+        new(ProjectionOperator.Reduce, "Reduce", "Сумма значений ключа на границе окна.", "Окно, мс", 100, 1000, 50, 500),
+        new(ProjectionOperator.Scan, "Scan", "Накопленная сумма ключа после каждого сообщения."),
+        new(ProjectionOperator.Map, "Map", "Умножение значения с сохранением исходного offset.", "Множитель", 1, 8, 1, 2),
+        new(ProjectionOperator.Filter, "Filter", "Значения ниже порога отмечаются как пропущенные.", "Порог ≥", 0, 80, 1, 20)
+    ];
+
+    private Option Current = Options[0];
+    private string fixture = "bursts";
+    private int value = Options[0].Default, time = 950;
+    private ProjectionRun result = null!;
+
+    protected override void OnInitialized() => Run();
+
+    private void Select(Option option)
+    {
+        Current = option;
+        value = option.Default;
+        Run();
+    }
+
+    private void Run()
+    {
+        if (Current.Step > 0)
+            value = Math.Clamp(value, Current.Min, Current.Max) / Current.Step * Current.Step;
+        result = OperatorExperiment.Run(Current.Operator, fixture == "continuous", value);
+    }
+
+    private static int X(int time) => 62 + time * 720 / OperatorExperiment.Horizon;
+}
