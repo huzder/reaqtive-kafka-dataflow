@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Browser/Browser.csproj" />
+    <Project Path="src/Client/Client.csproj" />
+    <Project Path="src/Components/Components.csproj" />
+    <Project Path="src/Host/Host.csproj" />
+    <Project Path="src/Model/Model.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Checks.csproj" />
+  </Folder>
+</Solution>
