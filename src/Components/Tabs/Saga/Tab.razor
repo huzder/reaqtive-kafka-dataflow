@@ -1,8 +1,25 @@
+@inherits ScenarioTab<SagaScenario>
+
+@if (Catalog.Count == 0 || CatalogError is not null)
+{
+    <ScenarioStatus Error="CatalogError" />
+}
+else
+{
 <section>
     <div class="heading">
         <h2>Конструктор саги</h2>
         <button type="button" class="primary" @onclick="Import">Загрузить в симулятор</button>
     </div>
+    <label>Сценарий
+        <select @bind="preset" @bind:after="LoadPreset">
+            @foreach (var scenario in Catalog)
+            {
+                <option value="@scenario.Id">@scenario.Title</option>
+            }
+        </select>
+    </label>
+    <p class="scenario-description">@Catalog.First(item => item.Id == preset).Description</p>
     <h3>Фазы</h3>
     @for (var i = 0; i < phases.Count; i++)
     {
@@ -69,7 +86,10 @@
     <p>Время всей цепочки: @phases.Sum(phase => Math.Clamp(phase.Duration, 1, 5000)) мс.</p>
 </section>
 
+}
+
 @code {
+    protected override string TabFolder => "Saga";
     [Parameter] public EventCallback<ExperimentTrace> OpenTrace { get; set; }
 
     private sealed class PhaseDraft(string name, int duration, SagaEffect effect)
@@ -79,19 +99,31 @@
         public SagaEffect Effect { get; set; } = effect;
     }
 
-    private readonly List<PhaseDraft> phases =
-    [
-        new("Зарезервировать товар", 10, SagaEffect.Compensate),
-        new("Списать оплату", 80, SagaEffect.Compensate),
-        new("Подтвердить заказ", 10, SagaEffect.External)
-    ];
-
-    private SagaVariant variant = SagaVariant.Key;
-    private SagaCommit commit = SagaCommit.After;
-    private SagaRetry retry = SagaRetry.Bounce;
-    private SagaFailure failure = SagaFailure.Handler;
-    private int partitions = 4, budget = 2, failurePhase = -1, failures = 1;
+    private readonly List<PhaseDraft> phases = [];
+    private string preset = "";
+    private SagaVariant variant;
+    private SagaCommit commit;
+    private SagaRetry retry;
+    private SagaFailure failure;
+    private int partitions, budget, failurePhase, failures;
     private bool ordered, publicationOnly;
+
+    protected override void OnCatalogLoaded()
+    {
+        preset = Catalog[0].Id;
+        LoadPreset();
+    }
+
+    private void LoadPreset()
+    {
+        var settings = Catalog.First(item => item.Id == preset).Settings;
+        phases.Clear();
+        phases.AddRange(settings.Phases.Select(phase => new PhaseDraft(phase.Name, phase.Duration, phase.Effect)));
+        (variant, partitions, ordered, commit, retry, budget) =
+            (settings.Variant, settings.Partitions, settings.Ordered, settings.Commit, settings.Retry, settings.Budget);
+        (publicationOnly, failurePhase, failure, failures) =
+            (settings.RetryPublicationOnly, settings.FailurePhase, settings.Failure, settings.Failures);
+    }
 
     private void Add() => phases.Add(new($"Фаза {phases.Count + 1}", 50, SagaEffect.Pure));
 

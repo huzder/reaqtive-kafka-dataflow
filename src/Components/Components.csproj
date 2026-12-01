@@ -7,6 +7,29 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Model/Model.csproj" />
+    <ProjectReference Include="../../tools/ScenarioCatalog/ScenarioCatalog.csproj" ReferenceOutputAssembly="false"
+                      Private="false" PrivateAssets="all" />
     <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.15" />
+    <Content Remove="Tabs/**/*.json;Tabs/**/*.md" />
+    <UpToDateCheckInput Include="Tabs/**/*.json;Tabs/**/*.md" />
   </ItemGroup>
+  <Target Name="GenerateScenarioModules" BeforeTargets="ResolveProjectStaticWebAssets"
+          Condition="'$(DesignTimeBuild)' != 'true'">
+    <PropertyGroup>
+      <_ScenarioRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'scenario-assets'))</_ScenarioRoot>
+      <_ScenarioDotNet Condition="'$(DOTNET_HOST_PATH)' != ''">$(DOTNET_HOST_PATH)</_ScenarioDotNet>
+      <_ScenarioDotNet Condition="'$(_ScenarioDotNet)' == ''">dotnet</_ScenarioDotNet>
+    </PropertyGroup>
+    <MSBuild Projects="../../tools/ScenarioCatalog/ScenarioCatalog.csproj" Targets="Build"
+             RemoveProperties="RuntimeIdentifier;SelfContained;TargetFramework;PublishTrimmed;PublishAot">
+      <Output TaskParameter="TargetOutputs" ItemName="_ScenarioGenerator" />
+    </MSBuild>
+    <Exec Command="&quot;$(_ScenarioDotNet)&quot; &quot;@(_ScenarioGenerator->'%(FullPath)')&quot; &quot;$(MSBuildProjectDirectory)/Tabs&quot; &quot;$(_ScenarioRoot).&quot;" />
+    <ItemGroup>
+      <_ScenarioTab Include="Tabs/**/Tab.razor" />
+      <Content Include="@(_ScenarioTab->'$(_ScenarioRoot)Tabs/%(RecursiveDir)Tab.mjs')"
+               Link="wwwroot/Tabs/%(_ScenarioTab.RecursiveDir)Tab.mjs" ContentRoot="$(_ScenarioRoot)" />
+      <FileWrites Include="@(_ScenarioTab->'$(_ScenarioRoot)Tabs/%(RecursiveDir)Tab.mjs')" />
+    </ItemGroup>
+  </Target>
 </Project>

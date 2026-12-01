@@ -1,0 +1,13 @@
+{
+  "order": 7,
+  "settings": {
+    "operator": "Filter",
+    "fixture": "bursts",
+    "parameter": "Порог ≥",
+    "min": 0,
+    "max": 80,
+    "step": 1,
+    "value": 20,
+    "time": 950
+  }
+}

@@ -1,0 +1,12 @@
+@if (Error is null)
+{
+    <p role="status">Загружаются сценарии…</p>
+}
+else
+{
+    <p role="alert">Не удалось загрузить сценарии. @Error</p>
+}
+
+@code {
+    [Parameter] public string? Error { get; set; }
+}

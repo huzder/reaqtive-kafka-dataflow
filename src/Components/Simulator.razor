@@ -19,13 +19,13 @@
                         Closed="() => Update(s => s with { Imported = null })" />
         }
         <div hidden="@(State.Imported is not null)">
-            <SimulationPanel State="State" Dispatch="Update"
+            <KafkaDataflow.Components.Tabs.Simulation.Tab State="State" Dispatch="Update"
                              Active="@(State.Tab == WorkbenchTab.Simulator && State.Imported is null)" />
         </div>
     </div>
-    <div hidden="@(State.Tab != WorkbenchTab.Saga)"><SagaPanel OpenTrace="Import" /></div>
-    <div hidden="@(State.Tab != WorkbenchTab.Streams)"><StreamsPanel OpenTrace="Import" /></div>
-    <div hidden="@(State.Tab != WorkbenchTab.Operators)"><OperatorsPanel OpenTrace="Import" /></div>
+    <div hidden="@(State.Tab != WorkbenchTab.Saga)"><KafkaDataflow.Components.Tabs.Saga.Tab OpenTrace="Import" /></div>
+    <div hidden="@(State.Tab != WorkbenchTab.Streams)"><KafkaDataflow.Components.Tabs.Streams.Tab OpenTrace="Import" /></div>
+    <div hidden="@(State.Tab != WorkbenchTab.Operators)"><KafkaDataflow.Components.Tabs.Operators.Tab OpenTrace="Import" /></div>
 </main>
 
 @code {
