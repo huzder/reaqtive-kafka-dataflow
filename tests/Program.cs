@@ -187,6 +187,25 @@ Check("input error reaches each observer once and detaches the other input", () 
     Require(trace.Errors.SequenceEqual([failure]) && frames.Errors.SequenceEqual([failure]));
     Require(trace.Completed == 0 && frames.Completed == 0);
 });
+Check("Blazor presets run through the standalone reactive model", () =>
+{
+    string[] scenarios = ["rebalance", "sequence", "idle", "replay", "routing", "groups", "hot", "retry"];
+    foreach (var scenario in scenarios)
+    {
+        var settings = ScenarioPresets.Create(scenario);
+        var run = KafkaModel.Simulate(settings);
+        Require(run.Frames.Length == KafkaModel.End + 1 && run.Frames[0].Partitions == settings.Partitions,
+            $"Invalid timeline for {scenario}");
+    }
+
+    var routing = KafkaModel.Simulate(ScenarioPresets.Create("routing"));
+    Require(routing.Frames[13].Partitions == 2 && routing.Frames[14].Partitions == 3);
+    var retry = KafkaModel.Simulate(ScenarioPresets.Create("retry"));
+    Require(retry.Frames[^1].RetryPublished > 0 && retry.Frames[^1].Dlq > 0);
+
+    ScenarioPresets.Create("replay").Groups[0].Offsets.Clear();
+    Require(ScenarioPresets.Create("replay").Groups[0].Offsets[0] == 2);
+});
 Console.WriteLine($"Verified {count} scenarios.");
 
 sealed class RecordingObserver<T>(Action<T>? record = null) : IObserver<T>
