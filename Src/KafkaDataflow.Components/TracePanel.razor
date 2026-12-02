@@ -1,15 +1,31 @@
+@implements IDisposable
+
 <section>
     <div class="heading">
         <h2>@Trace.Title</h2>
-        <button type="button" @onclick="Closed">Обычный симулятор</button>
+        <button type="button" @onclick="Closed">Закрыть трейс</button>
     </div>
+    <button type="button" @onclick="TogglePlayback">@(playing ? "Пауза" : Tick == Trace.Duration ? "Сначала" : "Продолжить")</button>
     <label>Время эксперимента <output>@Tick мс</output>
         <input type="range" aria-label="Время эксперимента" min="0" max="@Trace.Duration" value="@Tick"
-               @oninput="e => TickChanged.InvokeAsync(int.Parse((string)e.Value!))" />
+               @oninput="e => Seek(int.Parse((string)e.Value!))" />
     </label>
     @if (Trace.Intervals is { Count: > 0 } intervals)
     {
-        <ExperimentChart Intervals="intervals" Duration="Trace.Duration" Time="Tick" Seek="TickChanged" />
+        <ExperimentChart Intervals="intervals.Where(item => Visible(item.Operation)).ToArray()"
+                         Colors="colors" Duration="Trace.Duration" Time="Tick" Seek="Seek" />
+        @if (colors.Count > 0)
+        {
+            <fieldset class="trace-operations">
+                <legend>Саги на диаграмме</legend>
+                @foreach (var (operation, color) in colors)
+                {
+                    <label><input type="checkbox" checked="@Visible(operation)" @onchange="() => ToggleOperation(operation)" />
+                        <span class="operation-swatch" style="background:@color"></span> @operation
+                    </label>
+                }
+            </fieldset>
+        }
     }
     <label>Событие
         <select @bind="eventKind">
@@ -24,7 +40,7 @@
         <table>
             <thead><tr><th>Время</th><th>Событие</th><th>Детали</th></tr></thead>
             <tbody>
-                @foreach (var entry in Trace.Events.Reverse().Where(e => e.Time <= Tick && (eventKind == "" || e.Kind == eventKind)).Take(100))
+                @foreach (var entry in Trace.Events.Reverse().Where(e => e.Time <= Tick && Visible(e.Operation) && (eventKind == "" || e.Kind == eventKind)).Take(100))
                 {
                     <tr><td>@entry.Time мс</td><td>@entry.Kind</td><td>@entry.Description</td></tr>
                 }
@@ -35,8 +51,54 @@
 
 @code {
     [Parameter, EditorRequired] public ExperimentTrace Trace { get; set; } = null!;
-    [Parameter] public int Tick { get; set; }
-    [Parameter] public EventCallback<int> TickChanged { get; set; }
     [Parameter] public EventCallback Closed { get; set; }
+
+    private static readonly string[] SagaColors = ["#81bbff", "#73dab4", "#ffc978"];
+    private readonly Dictionary<string, string> colors = [];
+    private readonly HashSet<string> hidden = [];
+    private readonly PeriodicTimer timer = new(TimeSpan.FromMilliseconds(100));
+    private bool playing = true;
+    private int Tick;
     private string eventKind = "";
+
+    protected override void OnInitialized()
+    {
+        var operations = Trace.Events.Select(item => item.Operation).OfType<string>().Distinct().ToArray();
+        for (var i = 0; i < operations.Length; i++)
+            colors.Add(operations[i], SagaColors[i % SagaColors.Length]);
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        var step = Math.Max(1, (int)Math.Ceiling(Trace.Duration / 60d));
+        while (await timer.WaitForNextTickAsync())
+        {
+            if (!playing) continue;
+            Tick = Math.Min(Trace.Duration, Tick + step);
+            playing = Tick < Trace.Duration;
+            StateHasChanged();
+        }
+    }
+
+    private void Seek(int tick)
+    {
+        playing = false;
+        Tick = tick;
+    }
+
+    private void TogglePlayback()
+    {
+        if (!playing && Tick == Trace.Duration) Tick = 0;
+        playing = !playing;
+    }
+
+    private bool Visible(string? operation) => operation is null || !hidden.Contains(operation);
+
+    private void ToggleOperation(string operation)
+    {
+        if (!hidden.Add(operation)) hidden.Remove(operation);
+    }
+
+    public void Dispose() => timer.Dispose();
 }

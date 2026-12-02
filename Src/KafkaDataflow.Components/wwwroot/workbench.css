@@ -21,13 +21,12 @@
 .workbench td:first-child { white-space: nowrap; }
 .workbench svg { display: block; width: 100%; min-height: 5rem; background: #172841; border-radius: .35rem; }
 .workbench svg text { fill: #eaf1fa; font: 11px system-ui, sans-serif; }
-.workbench .partition-controls { margin: 1rem 0; }
-.workbench .partition-controls > p { margin: .5rem 0; }
-.workbench .partition-settings { margin-top: .65rem; padding: .75rem; border: 1px solid #d5dee7; border-radius: .4rem; background: #f4f8fc; }
-.workbench .partition-settings p { margin: 0 0 .65rem; }
 .workbench details { margin: .65rem 0; }
 .workbench details > summary { cursor: pointer; }
 .workbench details > .controls { margin-top: .5rem; }
 .workbench section > nav { margin: .65rem 0; }
-.workbench .partition-label { cursor: pointer; }
-.workbench .partition-label[data-selected="true"] { fill: #f9c479; font-weight: 700; }
+.workbench .trace-chart { overflow-x: auto; }
+.workbench .trace-chart svg { min-width: 52rem; }
+.workbench .trace-operations { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .65rem 0; border: 1px solid #d5dee7; border-radius: .35rem; }
+.workbench .trace-operations label { display: inline-flex; align-items: center; gap: .4rem; cursor: pointer; }
+.workbench .operation-swatch { width: .8rem; height: .8rem; border-radius: .2rem; }
