@@ -3,6 +3,10 @@
 <main class="workbench">
     <header>
         <h1>Kafka Dataflow</h1>
+        @if (State.Tab != WorkbenchTab.Simulator)
+        {
+            <button type="button" @onclick="() => Update(s => s with { Tab = WorkbenchTab.Simulator })">К диаграмме</button>
+        }
         <nav aria-label="Разделы">
             @foreach (var (tab, label) in Tabs)
             {
@@ -31,7 +35,7 @@
 @code {
     private static readonly (WorkbenchTab Tab, string Label)[] Tabs =
     [
-        (WorkbenchTab.Simulator, "Симулятор"), (WorkbenchTab.Saga, "Сага"),
+        (WorkbenchTab.Saga, "Сага"),
         (WorkbenchTab.Streams, "Проблемы потока"), (WorkbenchTab.Operators, "Операторы")
     ];
 

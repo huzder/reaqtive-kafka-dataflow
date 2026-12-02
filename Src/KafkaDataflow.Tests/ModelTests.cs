@@ -12,6 +12,24 @@ public sealed class ModelTests
         0, 2, 10, 3, 0, "uniform", -1, 0, 0, 0);
 
     [Fact]
+    public void InteractivePartitionChangesPreserveEarlierLogAndScheduledMembership()
+    {
+        var baseline = KafkaModel.Simulate(DefaultConfig);
+        var edited = KafkaModel.Simulate(DefaultConfig with
+        {
+            PartitionGrowth = new Dictionary<int, int> { [1] = 5, [2] = 6 },
+            PartitionRestores = new Dictionary<int, PartitionRestore> { [3] = new(0, 0, 1) }
+        });
+
+        Assert.Equal(new[] { 4, 5, 6 }, edited.Frames.Take(3).Select(frame => frame.Partitions).ToArray());
+        Assert.Equal(2, edited.Frames[2].Groups[0].Count);
+        Assert.Equal(3, edited.Frames[20].Groups[0].Count);
+        Assert.Equal(6, edited.Frames[20].Partitions);
+        Assert.Equal(1, edited.Frames[3].Groups[0].Cursors[0].CommittedOffset);
+        Assert.Equal(baseline.Logs[0][0], edited.Logs[0][0]);
+    }
+
+    [Fact]
     public void OldGenerationCommitIsRejectedAndCompletedMessageReplays()
     {
         var rebalance = KafkaModel.Simulate(DefaultConfig);
@@ -141,14 +159,11 @@ public sealed class ModelTests
     {
         using var settings = new SimpleSubject<KafkaSettings>();
         using var messages = new SimpleSubject<Message>();
-        var input = settings.Select(value => (KafkaInput)value)
-            .Merge(messages.Select(value => (KafkaInput)new IncomingMessage(value)));
-
         var trace = new List<TraceEvent>();
         var producer = new RecordingObserver<TraceEvent>(trace.Add);
         var log = new RecordingObserver<TraceEvent>(trace.Add);
         var frames = new RecordingObserver<Frame>();
-        using var model = new KafkaModel(input, new(Settings: producer, Producer: producer, Log: log, Frames: frames));
+        using var model = new KafkaModel(settings, messages, new(Settings: producer, Producer: producer, Log: log, Frames: frames));
         var policy = new KafkaPolicy(2, 10, 0, 1, 0, "identity", "plain", 0, 0, 0);
         settings.OnNext(new KafkaSettings.Initialize(2, [new("worker", "all")], policy,
             [new(0, new("A", 1, 0))]));
@@ -186,8 +201,7 @@ public sealed class ModelTests
         using var settings = new SimpleSubject<KafkaSettings>();
         using var messages = new SimpleSubject<Message>();
         var log = new RecordingObserver<TraceEvent>();
-        using var model = new KafkaModel(settings.Select(value => (KafkaInput)value)
-            .Merge(messages.Select(value => (KafkaInput)new IncomingMessage(value))), new(Log: log));
+        using var model = new KafkaModel(settings, messages, new(Log: log));
 
         settings.OnNext(new KafkaSettings.Initialize(1, [], new(1, 0, 0, 1, 0, "identity", "plain", 0, 0, 0)));
         settings.OnNext(new KafkaSettings.BeginTick(0));
@@ -205,8 +219,7 @@ public sealed class ModelTests
         using var messages = new SimpleSubject<Message>();
         var trace = new RecordingObserver<TraceEvent>();
         var frames = new RecordingObserver<Frame>();
-        using var model = new KafkaModel(settings.Select(value => (KafkaInput)value)
-            .Merge(messages.Select(value => (KafkaInput)new IncomingMessage(value))),
+        using var model = new KafkaModel(settings, messages,
             new(Settings: trace, Log: trace, Frames: frames));
 
         var failure = new InvalidOperationException("source failed");

@@ -1,4 +1,5 @@
 using Reaqtive;
+using System.Text.Json.Serialization;
 
 namespace KafkaDataflow;
 
@@ -6,7 +7,12 @@ public sealed record GroupConfig(string Name, int Before, int After, string Subs
 public sealed record Config(int Partitions, int AfterPartitions, int ChangeAt, int Warm, int Batch, int Linger,
     GroupConfig[] Groups, int Commit, int Duration, int Timeout, string Strategy, string Workflow,
     int Failure, int Retries, int RetryDelay, int Rate, int Burst, string Keys,
-    int RestoreAt, int RestoreGroup, int RestorePartition, int RestoreOffset);
+    int RestoreAt, int RestoreGroup, int RestorePartition, int RestoreOffset)
+{
+    [JsonIgnore] public IReadOnlyDictionary<int, int> PartitionGrowth { get; init; } = new Dictionary<int, int>();
+    [JsonIgnore] public IReadOnlyDictionary<int, PartitionRestore> PartitionRestores { get; init; } = new Dictionary<int, PartitionRestore>();
+}
+public sealed record PartitionRestore(int Group, int Partition, int Offset);
 public sealed record Message(string Key, int Operation, int AcceptedAt, int Phase = 1, int Attempt = 0, int? Target = null);
 public sealed record LogEntry(int Id, string Topic, int Partition, int Offset, int Time, string Cause,
     string Key, int Operation, int AcceptedAt, int Phase, int Attempt, int? Target);
@@ -52,10 +58,20 @@ public sealed class KafkaModel : IDisposable
     private readonly ISubscription subscription;
 
     public KafkaModel(ISubscribable<KafkaInput> input, KafkaObservers observers)
+        : this(observers, run => input.Select(run.ApplyInput)) { }
+
+    public KafkaModel(ISubscribable<KafkaSettings> settings, ISubscribable<Message> messages, KafkaObservers observers)
+        : this(observers, run => settings.Select(run.ApplySettings)
+            .Merge(messages.Select<Message, KafkaSettings.EndTick?>(message =>
+            {
+                run.AcceptMessage(message);
+                return null;
+            }))) { }
+
+    private KafkaModel(KafkaObservers observers, Func<Run, ISubscribable<KafkaSettings.EndTick?>> connect)
     {
         run = new Run(observers);
-        var flow = input
-            .Select(run.ApplyInput)
+        var flow = connect(run)
             .Where(tick => tick is not null)
             .Select(tick => tick!)
             .Do(_ => run.PublishRetries())
@@ -106,26 +122,64 @@ public sealed class KafkaModel : IDisposable
         public int Successes, Replay, Rejected, Skipped, Committed, BusyTicks, AssignedTicks;
     }
 
+    private sealed class PartitionLog
+    {
+        public List<LogEntry> Entries { get; } = [];
+        public int WriteIndex { get; private set; }
+
+        public void Append(LogEntry entry)
+        {
+            Entries.Add(entry);
+            WriteIndex++;
+        }
+    }
+
+    private sealed class EnvironmentState
+    {
+        public KafkaPolicy Policy { get; set; } = null!;
+        public List<Message> Buffer { get; } = [];
+        public List<PartitionLog> Logs { get; } = [];
+    }
+
     private sealed class Run(KafkaObservers observers)
     {
-        private readonly List<List<LogEntry>> logs = [];
+        private readonly EnvironmentState environment = new();
+        private List<PartitionLog> logs => environment.Logs;
+        private List<Message> buffer => environment.Buffer;
+        private KafkaPolicy policy => environment.Policy;
         private readonly List<Delivery> deliveries = [];
         private readonly List<PendingCommit> commits = [];
         private readonly List<PendingRetry> dispatches = [];
-        private readonly List<Message> buffer = [];
         private readonly HashSet<IObserver<TraceEvent>> traceObservers = new(
             new[] { observers.Settings, observers.Producer, observers.Log, observers.Consumers,
                 observers.Commits, observers.Retry }.OfType<IObserver<TraceEvent>>(),
             ReferenceEqualityComparer.Instance);
         private Group[] groups = [];
-        private KafkaPolicy policy = null!;
         private bool initialized, tickOpen;
         private int time = -1;
         private int serial, arrivals, retry, dlq, retryPublished, phasePublished;
 
-        public RunResult Result(Frame[] frames, List<TraceEvent> events) => new(frames, events, logs, deliveries);
+        public RunResult Result(Frame[] frames, List<TraceEvent> events) => new(frames, events, logs.Select(log => log.Entries).ToList(), deliveries);
 
         public KafkaSettings.EndTick? ApplyInput(KafkaInput input)
+        {
+            if (input is KafkaSettings settings) return ApplySettings(settings);
+            if (input is not IncomingMessage incoming)
+                throw new ArgumentException("Unknown Kafka input.", nameof(input));
+            AcceptMessage(incoming.Message);
+            return null;
+        }
+
+        public void AcceptMessage(Message message)
+        {
+            RequireOpenTick();
+            arrivals++;
+            buffer.Add(message);
+            Emit(observers.Producer, "input", $"Вход · операция #{message.Operation} · {message.Key}");
+            if (buffer.Count >= policy.Batch) Flush("size", "размер");
+        }
+
+        public KafkaSettings.EndTick? ApplySettings(KafkaSettings input)
         {
             if (input is KafkaSettings.Initialize setup)
             {
@@ -133,17 +187,14 @@ public sealed class KafkaModel : IDisposable
                 return null;
             }
 
-            if (!initialized)
-                throw new InvalidOperationException("Initialize Kafka before sending commands or messages.");
-
-            RequireOpenTickUnlessStarting(input);
+            if (!initialized || input is not KafkaSettings.BeginTick) RequireOpenTick();
             switch (input)
             {
                 case KafkaSettings.GrowPartitions change:
                     if (change.Count > logs.Count)
                     {
                         var before = logs.Count;
-                        while (logs.Count < change.Count) logs.Add([]);
+                        while (logs.Count < change.Count) logs.Add(new());
                         Emit(observers.Settings, "setup", $"orders: {before} → {logs.Count} партиций · старые записи сохраняют адреса");
                     }
                     Emit(observers.Settings, "config", "Применена конфигурация на шкале");
@@ -155,7 +206,7 @@ public sealed class KafkaModel : IDisposable
                     RestoreOffset(groups[restore.Group], restore.Partition, restore.Offset);
                     break;
                 case KafkaSettings.ChangePolicy change:
-                    policy = change.Policy;
+                    environment.Policy = change.Policy;
                     break;
                 case KafkaSettings.BeginTick tick:
                     if (tickOpen || tick.Time != time + 1)
@@ -168,13 +219,6 @@ public sealed class KafkaModel : IDisposable
                     if (buffer.Count > 0 && time >= buffer[0].AcceptedAt + policy.Linger)
                         Flush("linger", "linger");
                     return endTick;
-                case IncomingMessage incoming:
-                    var message = incoming.Message;
-                    arrivals++;
-                    buffer.Add(message);
-                    Emit(observers.Producer, "input", $"Вход · операция #{message.Operation} · {message.Key}");
-                    if (buffer.Count >= policy.Batch) Flush("size", "размер");
-                    break;
                 default:
                     throw new ArgumentException("Unknown Kafka input.", nameof(input));
             }
@@ -188,17 +232,19 @@ public sealed class KafkaModel : IDisposable
             if (setup.History?.Any(seed => seed.Partition < 0 || seed.Partition >= setup.Partitions) == true)
                 throw new ArgumentException("History refers to a partition outside the initial topology.", nameof(setup));
 
-            policy = setup.Policy;
+            environment.Policy = setup.Policy;
             groups = setup.Groups.Select((group, index) => new Group(index, group)).ToArray();
-            for (var i = 0; i < setup.Partitions; i++) logs.Add([]);
+            for (var i = 0; i < setup.Partitions; i++) logs.Add(new());
             initialized = true;
             foreach (var seed in setup.History ?? [])
                 Append(new(seed.Message, "history"), seed.Partition, publishedAt: 0);
         }
 
-        private void RequireOpenTickUnlessStarting(KafkaInput input)
+        private void RequireOpenTick()
         {
-            if (!tickOpen && input is not KafkaSettings.BeginTick)
+            if (!initialized)
+                throw new InvalidOperationException("Initialize Kafka before sending commands or messages.");
+            if (!tickOpen)
                 throw new InvalidOperationException("Begin a tick before sending settings or messages.");
         }
 
@@ -273,9 +319,9 @@ public sealed class KafkaModel : IDisposable
         {
             var (message, cause) = publication;
             var target = partition ?? Route(message.Key, logs.Count);
-            var entry = new LogEntry(++serial, "orders", target, logs[target].Count, publishedAt ?? time, cause,
+            var entry = new LogEntry(++serial, "orders", target, logs[target].WriteIndex, publishedAt ?? time, cause,
                 message.Key, message.Operation, message.AcceptedAt, message.Phase, message.Attempt, message.Target);
-            logs[target].Add(entry);
+            logs[target].Append(entry);
             if (cause == "saga") phasePublished++;
             if (cause == "retry") retryPublished++;
             observers.Log?.OnNext(new(entry.Time, "publish", $"M{entry.Id} ({entry.Key}) записано в {Address(entry)}", Entry: entry));
@@ -288,7 +334,7 @@ public sealed class KafkaModel : IDisposable
                 Emit(observers.Settings, "restore", $"P{p}: restore недоступен для текущей подписки", g);
                 return;
             }
-            var next = Math.Clamp(offset, 0, logs[p].Count);
+            var next = Math.Clamp(offset, 0, logs[p].WriteIndex);
             if (cursor.Owner is int owner && g.Workers[owner].Work is { } job && job.Entry.Partition == p)
                 Interrupt(g, g.Workers[owner]);
             commits.RemoveAll(c => c.Group == g && c.Entry.Partition == p && c.Generation == cursor.Generation);
@@ -411,8 +457,8 @@ public sealed class KafkaModel : IDisposable
                 var slot = (worker.NextPartition + i) % owned.Length;
                 var p = owned[slot];
                 var offset = g.Cursors[p].ProcessingOffset;
-                if (offset >= logs[p].Count) continue;
-                var entry = logs[p][offset];
+                if (offset >= logs[p].WriteIndex) continue;
+                var entry = logs[p].Entries[offset];
                 worker.NextPartition = (slot + 1) % owned.Length;
                 var project = g.Index == 0 && entry.Target is null;
                 var filtered = entry.Target is int target && target != g.Index || project && (policy.Strategy switch
@@ -441,7 +487,7 @@ public sealed class KafkaModel : IDisposable
             var keyOwners = new Dictionary<string, HashSet<(int Group, int Owner)>>();
             var globalWorkers = new HashSet<(int Group, int Owner)>();
             var groupFrames = groups.Select(g => SnapshotGroup(g, keyOwners, globalWorkers, countForUtilization)).ToArray();
-            return new(time, logs.Count, logs.Select(l => l.Count).ToArray(), groupFrames,
+            return new(time, logs.Count, logs.Select(l => l.WriteIndex).ToArray(), groupFrames,
                 arrivals, serial, buffer.Count, phasePublished, retryPublished, retry, dlq,
                 keyOwners.Values.Any(s => s.Count > 1), globalWorkers.Count > 1, groupFrames.Any(g => g.HasIdle));
         }
@@ -454,7 +500,7 @@ public sealed class KafkaModel : IDisposable
             var workers = new HashSet<int>();
             foreach (var (p, cursor) in g.Cursors)
             {
-                var length = logs[p].Count;
+                var length = logs[p].WriteIndex;
                 lag += length - cursor.CommittedOffset;
                 backlog += length - cursor.ProcessingOffset;
                 window += cursor.ProcessingOffset - cursor.CommittedOffset;
@@ -463,7 +509,7 @@ public sealed class KafkaModel : IDisposable
                 globalWorkers.Add((g.Index, owner));
                 for (var i = cursor.ProcessingOffset; i < length; i++)
                 {
-                    var key = logs[p][i].Key;
+                    var key = logs[p].Entries[i].Key;
                     if (!keys.TryGetValue(key, out var owners)) keys[key] = owners = [];
                     if (!globalKeys.TryGetValue(key, out var all)) globalKeys[key] = all = [];
                     owners.Add(owner);
