@@ -31,15 +31,13 @@ internal static class KafkaSimulation
         {
             settings.OnNext(new KafkaSettings.BeginTick(time));
             var changes = time == config.ChangeAt;
-            var grows = config.PartitionGrowth.TryGetValue(time, out var count);
-            if (changes || grows)
-                settings.OnNext(new KafkaSettings.GrowPartitions(Math.Max(changes ? config.AfterPartitions : 0, count)));
-            if (time == 0 || changes || grows)
+            if (changes) settings.OnNext(new KafkaSettings.GrowPartitions(config.AfterPartitions));
+            if (time == 0 || changes)
             {
                 for (var index = 0; index < config.Groups.Length; index++)
                 {
                     var group = config.Groups[index];
-                    settings.OnNext(new KafkaSettings.Membership(index, config.ChangeAt >= 0 && time >= config.ChangeAt ? group.After : group.Before, time == 0));
+                    settings.OnNext(new KafkaSettings.Membership(index, changes ? group.After : group.Before, time == 0));
                     if (time == 0)
                         foreach (var (partition, offset) in group.Offsets)
                             settings.OnNext(new KafkaSettings.RestoreOffset(index, partition, offset));
@@ -47,9 +45,6 @@ internal static class KafkaSimulation
             }
             if (time == config.RestoreAt)
                 settings.OnNext(new KafkaSettings.RestoreOffset(config.RestoreGroup, config.RestorePartition, config.RestoreOffset));
-
-            if (config.PartitionRestores.TryGetValue(time, out var restore))
-                settings.OnNext(new KafkaSettings.RestoreOffset(restore.Group, restore.Partition, restore.Offset));
 
             tokens += config.Rate;
             var arrivals = tokens / 10 + (time == 30 ? config.Burst : 0);

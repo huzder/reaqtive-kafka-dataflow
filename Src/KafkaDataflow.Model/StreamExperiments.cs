@@ -26,7 +26,9 @@ public static class StreamExperiments
         if (problem is StreamProblem.HeadOfLine or StreamProblem.Buffer or StreamProblem.Downstream)
             return CompareQueues(problem);
 
-        var defaults = ScenarioPresets.Create("rebalance");
+        var defaults = new Config(4, 4, 20, 8, 1, 5,
+            [new("orders-worker", 2, 3, "all", []), new("audit", 0, 0, "all", [])],
+            12, 12, 0, "identity", "plain", 0, 2, 10, 3, 0, "uniform", -1, 0, 0, 0);
         Config Setup(int partitions, int workers) => defaults with
         {
             Partitions = partitions, AfterPartitions = partitions, ChangeAt = -1, Warm = 0,

@@ -1,5 +1,4 @@
 using Reaqtive;
-using System.Text.Json.Serialization;
 
 namespace KafkaDataflow;
 
@@ -7,12 +6,7 @@ public sealed record GroupConfig(string Name, int Before, int After, string Subs
 public sealed record Config(int Partitions, int AfterPartitions, int ChangeAt, int Warm, int Batch, int Linger,
     GroupConfig[] Groups, int Commit, int Duration, int Timeout, string Strategy, string Workflow,
     int Failure, int Retries, int RetryDelay, int Rate, int Burst, string Keys,
-    int RestoreAt, int RestoreGroup, int RestorePartition, int RestoreOffset)
-{
-    [JsonIgnore] public IReadOnlyDictionary<int, int> PartitionGrowth { get; init; } = new Dictionary<int, int>();
-    [JsonIgnore] public IReadOnlyDictionary<int, PartitionRestore> PartitionRestores { get; init; } = new Dictionary<int, PartitionRestore>();
-}
-public sealed record PartitionRestore(int Group, int Partition, int Offset);
+    int RestoreAt, int RestoreGroup, int RestorePartition, int RestoreOffset);
 public sealed record Message(string Key, int Operation, int AcceptedAt, int Phase = 1, int Attempt = 0, int? Target = null);
 public sealed record LogEntry(int Id, string Topic, int Partition, int Offset, int Time, string Cause,
     string Key, int Operation, int AcceptedAt, int Phase, int Attempt, int? Target);

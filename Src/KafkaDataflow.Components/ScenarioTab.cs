@@ -46,7 +46,6 @@ public abstract class ScenarioTab<T> : ComponentBase
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, UseStringEnumConverter = true)]
-[JsonSerializable(typeof(Scenario<Config>[]))]
 [JsonSerializable(typeof(Scenario<SagaScenario>[]))]
 [JsonSerializable(typeof(Scenario<StreamSettings>[]))]
 [JsonSerializable(typeof(Scenario<OperatorSettings>[]))]

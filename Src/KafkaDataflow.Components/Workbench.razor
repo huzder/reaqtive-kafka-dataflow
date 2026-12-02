@@ -1,0 +1,40 @@
+<main class="workbench">
+    <header>
+        <h1>Kafka Dataflow</h1>
+        <nav aria-label="Разделы">
+            @foreach (var (tab, label) in Tabs)
+            {
+                <button type="button" aria-pressed="@(current == tab ? "true" : "false")"
+                        @onclick="() => Select(tab)">@label</button>
+            }
+        </nav>
+    </header>
+
+    @if (trace is not null)
+    {
+        <TracePanel @key="trace" Trace="trace" Closed="() => trace = null" />
+    }
+    <div hidden="@(trace is not null || current != Lab.Saga)"><KafkaDataflow.Components.Tabs.Saga.Tab OpenTrace="Open" /></div>
+    <div hidden="@(trace is not null || current != Lab.Streams)"><KafkaDataflow.Components.Tabs.Streams.Tab OpenTrace="Open" /></div>
+    <div hidden="@(trace is not null || current != Lab.Operators)"><KafkaDataflow.Components.Tabs.Operators.Tab OpenTrace="Open" /></div>
+</main>
+
+@code {
+    private enum Lab { Saga, Streams, Operators }
+
+    private static readonly (Lab Tab, string Label)[] Tabs =
+    [
+        (Lab.Saga, "Сага"), (Lab.Streams, "Проблемы потока"), (Lab.Operators, "Операторы")
+    ];
+
+    private Lab current;
+    private ExperimentTrace? trace;
+
+    private void Open(ExperimentTrace value) => trace = value;
+
+    private void Select(Lab tab)
+    {
+        current = tab;
+        trace = null;
+    }
+}
