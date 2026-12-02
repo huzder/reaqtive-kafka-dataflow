@@ -1,25 +1,25 @@
 @if (State.View is Perspective.Dataflow or Perspective.Ordering)
 {
-    var lanes = Lanes;
-    var height = Math.Max(80, lanes.Length * 25 + 22);
-    <svg viewBox="0 0 800 @height" role="img" aria-label="Временная диаграмма consumers">
-        <line x1="@X(State.Tick)" x2="@X(State.Tick)" y1="10" y2="@height" stroke="#fff" opacity=".7" pointer-events="none" />
-        @for (var i = 0; i < lanes.Length; i++)
+    var frame = State.Run.Frames[State.Tick];
+    var partitions = frame.Partitions;
+    var y = 20;
+    var height = Math.Max(80, 22 + Enumerable.Range(0, partitions)
+        .Sum(partition => Math.Max(1, connections[partition].Length) * 25));
+    <svg viewBox="0 0 800 @height" role="img" aria-label="Временная диаграмма партиций и consumers">
+        @foreach (var partition in Enumerable.Range(0, partitions))
         {
-            var item = lanes[i];
-            var y = i * 25 + 20;
-            <g><text x="5" y="@(y + 11)">@($"C{item}")</text></g>
-            @foreach (var job in State.Run.Deliveries.Where(d => d.Group == State.Group && d.Consumer == item))
-            {
-                <rect x="@X(job.Start)" y="@y" width="@Math.Max(2, X(Math.Min(job.Interrupted ?? job.End, KafkaModel.End)) - X(job.Start))"
-                      height="17" rx="3" fill="@Color(job)" opacity="@(job.Start <= State.Tick ? "1" : ".45")"
-                      @onclick="() => Selected.InvokeAsync(job.Entry.Id)">
-                    <title>@($"{job.Entry.Key} · P{job.Entry.Partition}@{job.Entry.Offset} · {job.Start * KafkaModel.TickMs} мс")</title>
-                </rect>
-            }
+            var lanes = connections[partition];
+            <PartitionTimeline @key="(State.Run, State.Group, partition)" Partition="partition"
+                               Connections="lanes" Owner="frame.Groups[State.Group].Cursors.GetValueOrDefault(partition)?.Owner" Y="y" Tick="State.Tick" PreviousTick="previousTick"
+                               Ordering="@(State.View == Perspective.Ordering)" Selected="Selected"
+                               IsSelected="@(SelectedPartition == partition)" PartitionSelected="PartitionSelected"
+                               ProcessingCompleted="ProcessingCompleted" />
+            y += Math.Max(1, lanes.Length) * 25;
         }
+        <line x1="@X(State.Tick)" x2="@X(State.Tick)" y1="10" y2="@height" stroke="#fff" opacity=".7" pointer-events="none" />
     </svg>
 }
+
 else
 {
     <svg viewBox="0 0 800 180" role="img" aria-label="Динамика метрик">
@@ -40,13 +40,46 @@ else
 @code {
     [Parameter, EditorRequired] public WorkbenchState State { get; set; } = null!;
     [Parameter] public EventCallback<int> Selected { get; set; }
+    [Parameter] public int? SelectedPartition { get; set; }
+    [Parameter] public EventCallback<int> PartitionSelected { get; set; }
 
-    private int[] Lanes => State.Run.Deliveries.Where(d => d.Group == State.Group).Select(d => d.Consumer).Distinct().Order().ToArray();
-    private static int X(int tick) => 38 + tick * 750 / KafkaModel.End;
-    private static readonly string[] KeyColors = ["#90c6ff", "#f9c479", "#8fdac0", "#c6acff"];
-    private string Color(Delivery job) => State.View == Perspective.Ordering
-        ? KeyColors[KafkaModel.Route(job.Entry.Key, 4)]
-        : job.Interrupted is not null ? "#f08f97" : job.Replay ? "#c6acff" : "#90c6ff";
+    [Parameter] public EventCallback<Delivery> ProcessingCompleted { get; set; }
+
+    private RunResult? run;
+    private int group = -1, currentTick, previousTick;
+    private bool timelineVisible;
+    private (int Consumer, Delivery[] Deliveries)[][] connections = [];
+
+    protected override void OnParametersSet()
+    {
+        var showTimeline = State.View is Perspective.Dataflow or Perspective.Ordering;
+        if (!ReferenceEquals(run, State.Run) || group != State.Group)
+        {
+            run = State.Run;
+            group = State.Group;
+            previousTick = currentTick = State.Tick;
+            var jobs = run.Deliveries.Where(job => job.Group == group)
+                .ToLookup(job => (job.Entry.Partition, job.Consumer));
+            var owners = run.Frames.SelectMany(frame => frame.Groups[group].Cursors)
+                .Where(pair => pair.Value.Owner.HasValue)
+                .ToLookup(pair => pair.Key, pair => pair.Value.Owner!.Value);
+            connections = Enumerable.Range(0, run.Logs.Count)
+                .Select(partition => owners[partition].Distinct().Order()
+                    .Select(consumer => (consumer, jobs[(partition, consumer)].ToArray())).ToArray()).ToArray();
+        }
+        else if (showTimeline && !timelineVisible)
+        {
+            previousTick = currentTick = State.Tick;
+        }
+        else if (currentTick != State.Tick)
+        {
+            previousTick = currentTick;
+            currentTick = State.Tick;
+        }
+        timelineVisible = showTimeline;
+    }
+
+    internal static int X(int tick) => 64 + tick * 724 / KafkaModel.End;
 
     private (string Name, string Color, string LabelColor, Func<Frame, int> Value)[] Series =>
         State.View == Perspective.Lag

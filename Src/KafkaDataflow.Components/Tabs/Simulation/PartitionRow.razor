@@ -1,0 +1,66 @@
+@using Reaqtive
+@implements IDisposable
+
+<tr>
+    <td>@($"P{Partition}")</td>
+    <td>@row.Cursor?.ProcessingOffset</td>
+    <td>@row.Cursor?.CommittedOffset</td>
+    <td>
+        @foreach (var entry in row.Entries)
+        {
+            <button type="button" aria-pressed="@(row.Selection == entry.Id.ToString() ? "true" : "false")"
+                    @onclick="() => Selected.InvokeAsync(entry.Id)">@entry.Key · @entry.Offset</button>
+        }
+    </td>
+</tr>
+
+@code {
+    [Parameter, EditorRequired] public int Partition { get; set; }
+    [Parameter, EditorRequired] public PartitionView InitialView { get; set; } = null!;
+    [Parameter, EditorRequired] public ISubscribable<PartitionView> Views { get; set; } = null!;
+    [Parameter] public EventCallback<int> Selected { get; set; }
+
+    private ISubscription? subscription;
+    private Row row = null!;
+
+    protected override void OnInitialized()
+    {
+        var run = InitialView.Run;
+        var partition = Partition;
+        row = Project(InitialView);
+        subscription = Views
+            .Where(view => ReferenceEquals(view.Run, run) && partition < view.Frame.Partitions)
+            .Select(Project)
+            .Subscribe(new RowObserver(next =>
+            {
+                row = next;
+                StateHasChanged();
+            }));
+        SubscriptionInitializeVisitor.Subscribe(subscription);
+        SubscriptionInitializeVisitor.Start(subscription);
+    }
+
+    private Row Project(PartitionView view)
+    {
+        var cursor = view.Group.Cursors.GetValueOrDefault(Partition);
+        var log = view.Run.Logs[Partition].Take(view.Frame.Lengths[Partition]);
+        var entries = view.Scope switch
+        {
+            "head" => log.Take(12),
+            "cursor" => log.Skip(Math.Max(0, (cursor?.CommittedOffset ?? 0) - 3)).Take(12),
+            _ => log.TakeLast(12)
+        };
+        return new(cursor, entries.ToArray(), view.Selection);
+    }
+
+    public void Dispose() => subscription?.Dispose();
+
+    private sealed record Row(Cursor? Cursor, LogEntry[] Entries, string? Selection);
+
+    private sealed class RowObserver(Action<Row> update) : IObserver<Row>
+    {
+        public void OnNext(Row value) => update(value);
+        public void OnError(Exception error) => System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+        public void OnCompleted() { }
+    }
+}
