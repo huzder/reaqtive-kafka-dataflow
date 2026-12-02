@@ -160,8 +160,9 @@ public static class SagaExperiment
             Dispatch(worker);
         }
 
-        private void Interval(Worker worker, Step step, int duration, string label, string kind) =>
-            intervals.Add(new(worker.Lane, clock, clock + duration, label, kind, step.Operation.Id, PhaseName(step)));
+        private void Interval(Worker worker, Entry entry, Step step, int duration, string label, string kind) =>
+            intervals.Add(new(worker.Lane, clock, clock + duration, label, kind, step.Operation.Id, PhaseName(step),
+                new(entry.Topic, entry.Partition, worker.Group)));
 
         private void Dispatch(Worker worker)
         {
@@ -172,7 +173,7 @@ public static class SagaExperiment
             switch (entry.Role)
             {
                 case Role.Retry:
-                    Interval(worker, step, 200, $"NotBefore · {PhaseName(step)}", "wait");
+                    Interval(worker, entry, step, 200, $"NotBefore · {PhaseName(step)}", "wait");
                     Schedule(clock + 200, () =>
                     {
                         AppendPhase(step with { Phase = Inline && !step.PublicationOnly ? 0 : step.Phase });
@@ -182,7 +183,7 @@ public static class SagaExperiment
                     return;
                 case Role.Compensation:
                     var duration = scenario.Phases[step.Phase].Duration;
-                    Interval(worker, step, duration, $"Компенсация · {PhaseName(step)}", "compensation");
+                    Interval(worker, entry, step, duration, $"Компенсация · {PhaseName(step)}", "compensation");
                     Schedule(clock + duration, () =>
                     {
                         Emit("compensate", $"Компенсация завершена · {PhaseName(step)}", step);
@@ -192,7 +193,7 @@ public static class SagaExperiment
                     });
                     return;
                 case Role.Result:
-                    Interval(worker, step, 5, $"Переход · {PhaseName(step)}", "work");
+                    Interval(worker, entry, step, 5, $"Переход · {PhaseName(step)}", "work");
                     Schedule(clock + 5, () =>
                     {
                         NextPhase(step);
@@ -203,7 +204,7 @@ public static class SagaExperiment
             }
             if (scenario.Variant == SagaVariant.Groups && worker.Group != PhaseGroup(step.Phase))
             {
-                Interval(worker, step, 1, "Фильтр фазы", "skip");
+                Interval(worker, entry, step, 1, "Фильтр фазы", "skip");
                 Schedule(clock + 1, () =>
                 {
                     Emit("skip", "Группа пропустила чужую фазу", step);
@@ -234,7 +235,7 @@ public static class SagaExperiment
             var duration = scenario.Phases[step.Phase].Duration;
             var failure = ShouldFail(step, SagaFailure.Handler);
             Emit("phase-start", $"{PhaseName(step)} · попытка {step.Attempt + 1}", step);
-            Interval(worker, step, duration, PhaseName(step), failure ? "failure" : "work");
+            Interval(worker, entry, step, duration, PhaseName(step), failure ? "failure" : "work");
             Schedule(clock + duration, () =>
             {
                 if (failure) { Retry(worker, entry, step, SagaFailure.Handler); return; }
@@ -266,7 +267,7 @@ public static class SagaExperiment
                 Acknowledge(entry, worker);
             }
             var failure = ShouldFail(step, SagaFailure.Publication);
-            Interval(worker, step, 10, $"Publish · {PhaseName(step)}", failure ? "failure" : "transfer");
+            Interval(worker, entry, step, 10, $"Publish · {PhaseName(step)}", failure ? "failure" : "transfer");
             Schedule(clock + 10, () =>
             {
                 if (failure) { Retry(worker, entry, step, SagaFailure.Publication); return; }
@@ -302,7 +303,7 @@ public static class SagaExperiment
                 PublicationOnly = cause == SagaFailure.Publication && scenario.RetryPublicationOnly };
             if (scenario.Retry == SagaRetry.Inline)
             {
-                Interval(worker, step, 200, "Inline retry · ожидание", "wait");
+                Interval(worker, entry, step, 200, "Inline retry · ожидание", "wait");
                 Emit("retry", "Inline retry удерживает consumer", step);
                 Schedule(clock + 200, () => Execute(worker, entry, next));
             }

@@ -13,7 +13,7 @@
     @if (Trace.Intervals is { Count: > 0 } intervals)
     {
         <ExperimentChart Intervals="intervals.Where(item => Visible(item.Operation)).ToArray()"
-                         Colors="colors" Duration="Trace.Duration" Time="Tick" Seek="Seek" />
+                         Colors="colors" GroupColors="groupColors" Duration="Trace.Duration" Time="Tick" Seek="Seek" />
         @if (colors.Count > 0)
         {
             <fieldset class="trace-operations">
@@ -54,7 +54,11 @@
     [Parameter] public EventCallback Closed { get; set; }
 
     private static readonly string[] SagaColors = ["#81bbff", "#73dab4", "#ffc978"];
+    private static readonly string[] ConsumerGroupColors =
+        ["#a7e2ed", "#f9b8d6", "#c9c2ff", "#c7ed9b", "#ffb69c", "#aed0ff",
+         "#f0d68a", "#9ae3c7", "#e0b4f6", "#ffd4a5", "#b7d6d3"];
     private readonly Dictionary<string, string> colors = [];
+    private readonly Dictionary<string, string> groupColors = [];
     private readonly HashSet<string> hidden = [];
     private readonly PeriodicTimer timer = new(TimeSpan.FromMilliseconds(100));
     private bool playing = true;
@@ -66,6 +70,11 @@
         var operations = Trace.Events.Select(item => item.Operation).OfType<string>().Distinct().ToArray();
         for (var i = 0; i < operations.Length; i++)
             colors.Add(operations[i], SagaColors[i % SagaColors.Length]);
+
+        var groups = (Trace.Intervals ?? []).Select(item => item.Partition?.ConsumerGroup).OfType<string>()
+            .Distinct().Order(StringComparer.Ordinal).ToArray();
+        for (var i = 0; i < groups.Length; i++)
+            groupColors.Add(groups[i], ConsumerGroupColors[i % ConsumerGroupColors.Length]);
     }
 
     protected override async Task OnAfterRenderAsync(bool firstRender)

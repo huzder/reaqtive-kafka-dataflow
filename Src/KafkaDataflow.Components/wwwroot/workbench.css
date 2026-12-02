@@ -30,3 +30,6 @@
 .workbench .trace-operations { display: flex; flex-wrap: wrap; gap: .5rem 1rem; margin: .65rem 0; border: 1px solid #d5dee7; border-radius: .35rem; }
 .workbench .trace-operations label { display: inline-flex; align-items: center; gap: .4rem; cursor: pointer; }
 .workbench .operation-swatch { width: .8rem; height: .8rem; border-radius: .2rem; }
+.workbench .trace-chart .trace-topic { font-size: 13px; font-weight: 700; }
+.workbench .trace-chart .trace-phase { font-size: 12px; font-weight: 650; }
+.workbench .trace-chart .trace-consumer-group { font-weight: 600; }
