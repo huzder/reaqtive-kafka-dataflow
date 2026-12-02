@@ -1,31 +1,66 @@
 @{
-    var lanes = Intervals.Select(item => item.Lane).Distinct().ToArray();
-    var height = 28 * lanes.Length + 20;
+    var lanes = Intervals.GroupBy(item => (item.Lane, item.Phase)).ToArray();
+    var height = 38 * lanes.Length + 16;
 }
-<svg viewBox="0 0 840 @height" role="img" aria-label="Временная диаграмма эксперимента">
-    @for (var i = 0; i < lanes.Length; i++)
-    {
-        var lane = lanes[i];
-        var y = 20 + i * 28;
-        <g><text x="5" y="@y">@lane</text></g>
-        @foreach (var block in Intervals.Where(item => item.Lane == lane))
-        {
-            <rect x="@X(block.Start)" y="@(y - 13)" width="@Math.Max(2, X(block.End) - X(block.Start))" height="19"
-                  rx="3" fill="@Color(block.Kind)" opacity="@(block.Start <= Time ? "1" : ".45")"
-                  @onclick="() => Seek.InvokeAsync(block.Start)"><title>@block.Label · @block.Start–@block.End мс</title></rect>
-        }
-    }
-    <line x1="@X(Time)" x2="@X(Time)" y1="0" y2="@height" stroke="#fff" opacity=".65" pointer-events="none" />
-</svg>
+@if (lanes.Length == 0)
+{
+    <p>Выберите саги, которые хотите увидеть на диаграмме.</p>
+}
+else
+{
+    <div class="trace-chart">
+        <svg viewBox="0 0 940 @height" role="img" aria-label="Временная диаграмма эксперимента">
+            @for (var i = 0; i < lanes.Length; i++)
+            {
+                var lane = lanes[i];
+                var y = 23 + i * 38;
+                <g>
+                    @if (lane.Key.Phase is { } phase)
+                    {
+                        <g><text x="8" y="@(y - 5)" font-weight="600">@ShortLabel(phase)<title>@phase</title></text>
+                            <text x="8" y="@(y + 8)" opacity=".75">@lane.Key.Lane</text></g>
+                    }
+                    else
+                    {
+                        <g><text x="8" y="@y">@lane.Key.Lane</text></g>
+                    }
+                </g>
+                @foreach (var block in lane)
+                {
+                    <rect x="@X(block.Start)" y="@(y - 14)" width="@Math.Max(2, X(block.End) - X(block.Start))" height="19"
+                          rx="3" fill="@Color(block)" opacity="@(block.Start <= Time ? "1" : ".45")"
+                          stroke="@(block.Operation is not null && block.Kind == "failure" ? "#f86779" : null)" stroke-width="2"
+                          @onclick="() => Seek.InvokeAsync(block.Start)"><title>@BlockTitle(block)</title></rect>
+                }
+            }
+            <line x1="@X(Time)" x2="@X(Time)" y1="0" y2="@height" stroke="#fff" opacity=".65" pointer-events="none" />
+        </svg>
+    </div>
+}
 
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<ExperimentInterval> Intervals { get; set; } = [];
+    [Parameter, EditorRequired] public IReadOnlyDictionary<string, string> Colors { get; set; } = null!;
     [Parameter] public int Duration { get; set; }
     [Parameter] public int Time { get; set; }
     [Parameter] public EventCallback<int> Seek { get; set; }
-    private int X(int time) => 155 + 670 * time / Math.Max(1, Duration);
-    private static string Color(string kind) => kind switch
+
+    private int X(int time) => 288 + 638 * time / Math.Max(1, Duration);
+
+    private static string ShortLabel(string label) => label.Length > 34 ? $"{label[..33]}…" : label;
+
+    private static string BlockTitle(ExperimentInterval block)
     {
-        "failure" => "#f08f97", "wait" => "#f9c479", "compensation" => "#c6acff", "skip" => "#9fabb9", _ => "#90c6ff"
-    };
+        var description = $"{block.Label} · {block.Start}–{block.End} мс";
+        return block.Operation is null ? description : $"{block.Operation} · {description}";
+    }
+
+    private string Color(ExperimentInterval block) =>
+        block.Operation is { } operation && Colors.TryGetValue(operation, out var color)
+            ? color
+            : block.Kind switch
+            {
+                "failure" => "#f08f97", "wait" => "#f9c479", "compensation" => "#c6acff",
+                "skip" => "#9fabb9", _ => "#90c6ff"
+            };
 }

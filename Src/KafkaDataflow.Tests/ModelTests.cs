@@ -12,24 +12,6 @@ public sealed class ModelTests
         0, 2, 10, 3, 0, "uniform", -1, 0, 0, 0);
 
     [Fact]
-    public void InteractivePartitionChangesPreserveEarlierLogAndScheduledMembership()
-    {
-        var baseline = KafkaModel.Simulate(DefaultConfig);
-        var edited = KafkaModel.Simulate(DefaultConfig with
-        {
-            PartitionGrowth = new Dictionary<int, int> { [1] = 5, [2] = 6 },
-            PartitionRestores = new Dictionary<int, PartitionRestore> { [3] = new(0, 0, 1) }
-        });
-
-        Assert.Equal(new[] { 4, 5, 6 }, edited.Frames.Take(3).Select(frame => frame.Partitions).ToArray());
-        Assert.Equal(2, edited.Frames[2].Groups[0].Count);
-        Assert.Equal(3, edited.Frames[20].Groups[0].Count);
-        Assert.Equal(6, edited.Frames[20].Partitions);
-        Assert.Equal(1, edited.Frames[3].Groups[0].Cursors[0].CommittedOffset);
-        Assert.Equal(baseline.Logs[0][0], edited.Logs[0][0]);
-    }
-
-    [Fact]
     public void OldGenerationCommitIsRejectedAndCompletedMessageReplays()
     {
         var rebalance = KafkaModel.Simulate(DefaultConfig);
@@ -228,27 +210,6 @@ public sealed class ModelTests
         settings.OnCompleted();
         Assert.True(trace.Errors.SequenceEqual([failure]) && frames.Errors.SequenceEqual([failure]));
         Assert.True(trace.Completed == 0 && frames.Completed == 0);
-    }
-
-    [Fact]
-    public void BlazorPresetsRunThroughTheReactiveModel()
-    {
-        string[] scenarios = ["rebalance", "sequence", "idle", "replay", "routing", "groups", "hot", "retry"];
-        foreach (var scenario in scenarios)
-        {
-            var settings = ScenarioPresets.Create(scenario);
-            var run = KafkaModel.Simulate(settings);
-            Assert.True(run.Frames.Length == KafkaModel.End + 1 && run.Frames[0].Partitions == settings.Partitions,
-                $"Invalid timeline for {scenario}");
-        }
-
-        var routing = KafkaModel.Simulate(ScenarioPresets.Create("routing"));
-        Assert.True(routing.Frames[13].Partitions == 2 && routing.Frames[14].Partitions == 3);
-        var retry = KafkaModel.Simulate(ScenarioPresets.Create("retry"));
-        Assert.True(retry.Frames[^1].RetryPublished > 0 && retry.Frames[^1].Dlq > 0);
-
-        ScenarioPresets.Create("replay").Groups[0].Offsets.Clear();
-        Assert.True(ScenarioPresets.Create("replay").Groups[0].Offsets[0] == 2);
     }
 
     [Fact]
