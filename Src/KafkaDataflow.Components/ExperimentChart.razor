@@ -1,6 +1,8 @@
 @{
-    var lanes = Intervals.GroupBy(item => (item.Lane, item.Phase)).ToArray();
-    var height = 38 * lanes.Length + 16;
+    var lanes = Intervals.GroupBy(item => (item.Lane, item.Phase, item.Partition)).ToArray();
+    var topicGroups = lanes.GroupBy(lane => lane.Key.Partition?.Topic)
+        .OrderBy(group => group.Key, StringComparer.Ordinal).ToArray();
+    var height = 48 * lanes.Length + 28 * topicGroups.Count(group => group.Key is not null) + 16;
 }
 @if (lanes.Length == 0)
 {
@@ -9,29 +11,51 @@
 else
 {
     <div class="trace-chart">
-        <svg viewBox="0 0 940 @height" role="img" aria-label="Временная диаграмма эксперимента">
-            @for (var i = 0; i < lanes.Length; i++)
+        <svg viewBox="0 0 1000 @height" role="img" aria-label="Временная диаграмма эксперимента">
+            @{ var y = 8; }
+            @foreach (var topic in topicGroups)
             {
-                var lane = lanes[i];
-                var y = 23 + i * 38;
-                <g>
-                    @if (lane.Key.Phase is { } phase)
+                <g data-topic="@topic.Key">
+                    @if (topic.Key is not null)
                     {
-                        <g><text x="8" y="@(y - 5)" font-weight="600">@ShortLabel(phase)<title>@phase</title></text>
-                            <text x="8" y="@(y + 8)" opacity=".75">@lane.Key.Lane</text></g>
+                        <g>
+                            <rect x="0" y="@y" width="1000" height="24" fill="#253b59" />
+                            <text x="12" y="@(y + 16)" class="trace-topic">@($"Топик {topic.Key}")</text>
+                        </g>
+                        y += 28;
                     }
-                    else
+                    @foreach (var lane in topic.OrderBy(lane => lane.Key.Partition?.Number)
+                        .ThenBy(lane => lane.Key.Partition?.ConsumerGroup, StringComparer.Ordinal)
+                        .ThenBy(lane => lane.Key.Phase, StringComparer.Ordinal))
                     {
-                        <g><text x="8" y="@y">@lane.Key.Lane</text></g>
+                        var partition = lane.Key.Partition;
+                        <g data-partition="@partition?.Number" data-consumer-group="@partition?.ConsumerGroup">
+                            @if (partition is not null)
+                            {
+                                var groupColor = GroupColors[partition.ConsumerGroup];
+                                var phase = lane.Key.Phase ?? lane.Key.Lane;
+                                <g>
+                                    <rect x="8" y="@(y + 4)" width="3" height="36" rx="1.5" fill="@groupColor" />
+                                    <text x="17" y="@(y + 14)" class="trace-phase">@ShortLabel(phase)<title>@phase</title></text>
+                                    <text x="17" y="@(y + 27)" opacity=".85">@($"Партиция P{partition.Number} ({partition.Topic})")</text>
+                                    <text x="17" y="@(y + 41)" class="trace-consumer-group" style="fill: @groupColor">@($"Consumer group · {partition.ConsumerGroup}")</text>
+                                </g>
+                            }
+                            else
+                            {
+                                <g><text x="12" y="@(y + 25)">@lane.Key.Lane</text></g>
+                            }
+                            @foreach (var block in lane)
+                            {
+                                <rect x="@X(block.Start)" y="@(y + 13)" width="@Math.Max(2, X(block.End) - X(block.Start))" height="19"
+                                      rx="3" fill="@Color(block)" opacity="@(block.Start <= Time ? "1" : ".45")"
+                                      stroke="@(block.Operation is not null && block.Kind == "failure" ? "#f86779" : null)" stroke-width="2"
+                                      @onclick="() => Seek.InvokeAsync(block.Start)"><title>@BlockTitle(block)</title></rect>
+                            }
+                        </g>
+                        y += 48;
                     }
                 </g>
-                @foreach (var block in lane)
-                {
-                    <rect x="@X(block.Start)" y="@(y - 14)" width="@Math.Max(2, X(block.End) - X(block.Start))" height="19"
-                          rx="3" fill="@Color(block)" opacity="@(block.Start <= Time ? "1" : ".45")"
-                          stroke="@(block.Operation is not null && block.Kind == "failure" ? "#f86779" : null)" stroke-width="2"
-                          @onclick="() => Seek.InvokeAsync(block.Start)"><title>@BlockTitle(block)</title></rect>
-                }
             }
             <line x1="@X(Time)" x2="@X(Time)" y1="0" y2="@height" stroke="#fff" opacity=".65" pointer-events="none" />
         </svg>
@@ -41,13 +65,14 @@ else
 @code {
     [Parameter, EditorRequired] public IReadOnlyList<ExperimentInterval> Intervals { get; set; } = [];
     [Parameter, EditorRequired] public IReadOnlyDictionary<string, string> Colors { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlyDictionary<string, string> GroupColors { get; set; } = null!;
     [Parameter] public int Duration { get; set; }
     [Parameter] public int Time { get; set; }
     [Parameter] public EventCallback<int> Seek { get; set; }
 
-    private int X(int time) => 288 + 638 * time / Math.Max(1, Duration);
+    private int X(int time) => 365 + 621 * time / Math.Max(1, Duration);
 
-    private static string ShortLabel(string label) => label.Length > 34 ? $"{label[..33]}…" : label;
+    private static string ShortLabel(string label) => label.Length > 46 ? $"{label[..45]}…" : label;
 
     private static string BlockTitle(ExperimentInterval block)
     {

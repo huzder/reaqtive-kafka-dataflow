@@ -278,8 +278,16 @@ public sealed class ModelTests
         var run = SagaExperiment.Run(SagaSettings() with { Variant = variant, Commit = commit, Retry = retry });
         Assert.Equal(retry == SagaRetry.DeadLetter ? 2 : 3, run.Events.Count(e => e.Kind == "saga-complete"));
         Assert.Contains(run.Events, e => e.Kind == "phase-failure");
+        var intervals = Assert.IsAssignableFrom<IReadOnlyList<ExperimentInterval>>(run.Intervals);
+        Assert.All(intervals.Where(interval => interval.Phase is not null), interval =>
+        {
+            var partition = Assert.IsType<SagaPartition>(interval.Partition);
+            Assert.Equal(interval.Lane, $"{partition.ConsumerGroup} · P{partition.Number}");
+            Assert.Contains(run.Events, entry => entry.Kind == "publish" && entry.Operation == interval.Operation &&
+                entry.Description.Contains($"{partition.Topic} · P{partition.Number}@"));
+        });
 
-        foreach (var lane in run.Intervals!.GroupBy(interval => interval.Lane))
+        foreach (var lane in intervals.GroupBy(interval => interval.Lane))
         {
             var ordered = lane.OrderBy(interval => interval.Start).ToArray();
             Assert.All(ordered.Zip(ordered.Skip(1)), pair => Assert.True(pair.First.End <= pair.Second.Start));

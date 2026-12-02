@@ -54,13 +54,14 @@ class ReleaseTests(unittest.TestCase):
             return original(*args)
 
         with patch.object(release, "run", side_effect=run):
-            release.tag_merges("owner/repo", "main", last)
-            release.tag_merges("owner/repo", "main", first)
+            self.assertEqual("v0.2.0", release.tag_merges("owner/repo", "main", last, "https://example.test/owner/repo"))
+            self.assertEqual("v0.1.0", release.tag_merges("owner/repo", "main", first, "https://example.test/owner/repo"))
 
         self.assertEqual("v0.2.0", release.latest_tag("main"))
-        self.assertEqual(first, self.git("rev-parse", "v0.1.0"))
-        self.assertEqual(last, self.git("rev-parse", "v0.2.0"))
+        self.assertEqual(first, self.git("rev-parse", "v0.1.0^{commit}"))
+        self.assertEqual(last, self.git("rev-parse", "v0.2.0^{commit}"))
         self.assertEqual(["v0.1.0", "v0.2.0"], self.git("tag").splitlines())
+        self.assertIn("merge second", self.git("for-each-ref", "--format=%(contents)", "refs/tags/v0.2.0"))
 
     def test_latest_tag_is_numeric_and_reachable(self):
         self.git("tag", "v0.9.0")
@@ -90,6 +91,40 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("merge feature", notes)
         self.assertNotIn("existing deployment", notes)
         self.assertIn("existing deployment", release.changelog("v0.3.0", [], "https://example.test/owner/repo"))
+
+    def test_older_release_attaches_archive_without_becoming_latest(self):
+        self.git("tag", "v0.1.0")
+        self.commit("newer deployment")
+        self.git("tag", "v0.2.0")
+        archive = Path("wwwroot.zip")
+        notes = Path("CHANGELOG.md")
+        original = release.run
+
+        def run(*args):
+            return "v0.2.0" if args[0] == "gh" else original(*args)
+
+        real_command = subprocess.run
+
+        def execute(args, **kwargs):
+            if args[0] != "gh":
+                return real_command(args, **kwargs)
+
+        with patch.object(release, "run", side_effect=run), patch.object(release.subprocess, "run", side_effect=execute) as command:
+            release.publish_release("owner/repo", "https://example.test/owner/repo", "v0.1.0", notes, archive)
+
+        command.assert_any_call(["gh", "release", "create", "v0.1.0", str(archive), "--repo", "owner/repo",
+                                 "--verify-tag", "--title", "v0.1.0", "--notes-file", str(notes), "--latest=false"], check=True)
+        self.assertIn("existing deployment", notes.read_text(encoding="utf-8"))
+
+    def test_rerun_uploads_only_missing_asset(self):
+        archive = Path("wwwroot.zip")
+        args = ("owner/repo", "https://example.test/owner/repo", "v0.1.0", Path("CHANGELOG.md"), archive)
+        with patch.object(release, "run", side_effect=["v0.1.0", "", "v0.1.0", archive.name]), \
+                patch.object(release.subprocess, "run") as command:
+            release.publish_release(*args)
+            release.publish_release(*args)
+
+        command.assert_called_once_with(["gh", "release", "upload", "v0.1.0", str(archive), "--repo", "owner/repo"], check=True)
 
 
 if __name__ == "__main__":

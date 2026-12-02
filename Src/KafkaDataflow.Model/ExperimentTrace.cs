@@ -3,7 +3,9 @@ namespace KafkaDataflow;
 public sealed record ExperimentEvent(int Time, string Kind, string Description, string? Operation = null);
 
 public sealed record ExperimentInterval(string Lane, int Start, int End, string Label, string Kind,
-    string? Operation = null, string? Phase = null);
+    string? Operation = null, string? Phase = null, SagaPartition? Partition = null);
+
+public sealed record SagaPartition(string Topic, int Number, string ConsumerGroup);
 
 public sealed record ExperimentTrace(string Title, int Duration, IReadOnlyList<ExperimentEvent> Events,
     IReadOnlyList<ExperimentInterval>? Intervals = null)
