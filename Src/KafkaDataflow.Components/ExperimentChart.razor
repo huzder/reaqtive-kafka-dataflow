@@ -1,10 +1,28 @@
 @{
-    var lanes = Intervals.GroupBy(item => (item.Lane, item.Phase, item.Partition)).ToArray();
-    var topicGroups = lanes.GroupBy(lane => lane.Key.Partition?.Topic)
+    var lanes = Intervals.Select(ToLane).Distinct().ToList();
+    var visible = Intervals.Where(block => block.Operation is null || !HiddenOperations.Contains(block.Operation))
+        .ToLookup(ToLane);
+    var busyWorkers = visible.SelectMany(lane => lane)
+        .Where(block => block.Partition is not null && block.Start <= Time && Time < block.End)
+        .Select(block => (block.Partition!.ConsumerGroup, block.Partition.Number)).ToHashSet();
+    if (SagaPartitionCount is int count)
+    {
+        var routes = lanes.Where(lane => lane.Partition is not null).ToArray()
+            .GroupBy(lane => (lane.Partition!.Topic, lane.Partition.ConsumerGroup));
+        foreach (var route in routes)
+        {
+            var occupied = route.Select(lane => lane.Partition!.Number).ToHashSet();
+            var phases = route.Select(lane => lane.Phase).Distinct().ToArray();
+            foreach (var partition in Enumerable.Range(0, count).Where(number => !occupied.Contains(number)))
+                lanes.Add(new("", phases.Length == 1 ? phases[0] : null,
+                    new(route.Key.Topic, partition, route.Key.ConsumerGroup)));
+        }
+    }
+    var topicGroups = lanes.GroupBy(lane => lane.Partition?.Topic)
         .OrderBy(group => group.Key, StringComparer.Ordinal).ToArray();
-    var height = 48 * lanes.Length + 28 * topicGroups.Count(group => group.Key is not null) + 16;
+    var height = 48 * lanes.Count + 28 * topicGroups.Count(group => group.Key is not null) + 16;
 }
-@if (lanes.Length == 0)
+@if (lanes.Count == 0)
 {
     <p>Выберите саги, которые хотите увидеть на диаграмме.</p>
 }
@@ -24,28 +42,41 @@ else
                         </g>
                         y += 28;
                     }
-                    @foreach (var lane in topic.OrderBy(lane => lane.Key.Partition?.Number)
-                        .ThenBy(lane => lane.Key.Partition?.ConsumerGroup, StringComparer.Ordinal)
-                        .ThenBy(lane => lane.Key.Phase, StringComparer.Ordinal))
+                    @foreach (var lane in topic.OrderBy(lane => lane.Partition?.Number)
+                        .ThenBy(lane => lane.Partition?.ConsumerGroup, StringComparer.Ordinal)
+                        .ThenBy(lane => lane.Phase, StringComparer.Ordinal))
                     {
-                        var partition = lane.Key.Partition;
-                        <g data-partition="@partition?.Number" data-consumer-group="@partition?.ConsumerGroup">
+                        var partition = lane.Partition;
+                        var idle = partition is not null && !busyWorkers.Contains((partition.ConsumerGroup, partition.Number));
+                        <g data-partition="@partition?.Number" data-consumer-group="@partition?.ConsumerGroup"
+                           data-idle="@(idle ? "true" : null)">
                             @if (partition is not null)
                             {
                                 var groupColor = GroupColors[partition.ConsumerGroup];
-                                var phase = lane.Key.Phase ?? lane.Key.Lane;
-                                <g>
+                                var phase = lane.Phase;
+                                @if (idle)
+                                {
+                                    <g class="trace-idle">
+                                        <rect x="4" y="@y" width="992" height="46" rx="3" fill="#eaf1fa" opacity=".045" />
+                                        <rect x="306" y="@(y + 14)" width="42" height="18" rx="4" fill="#344a66" />
+                                        <text x="327" y="@(y + 27)" text-anchor="middle">Idle</text>
+                                    </g>
+                                }
+                                <g opacity="@(idle ? ".68" : "1")">
                                     <rect x="8" y="@(y + 4)" width="3" height="36" rx="1.5" fill="@groupColor" />
-                                    <text x="17" y="@(y + 14)" class="trace-phase">@ShortLabel(phase)<title>@phase</title></text>
+                                    @if (phase is not null)
+                                    {
+                                        <g><text x="17" y="@(y + 14)" class="trace-phase">@ShortLabel(phase)<title>@phase</title></text></g>
+                                    }
                                     <text x="17" y="@(y + 27)" opacity=".85">@($"Партиция P{partition.Number} ({partition.Topic})")</text>
                                     <text x="17" y="@(y + 41)" class="trace-consumer-group" style="fill: @groupColor">@($"Consumer group · {partition.ConsumerGroup}")</text>
                                 </g>
                             }
                             else
                             {
-                                <g><text x="12" y="@(y + 25)">@lane.Key.Lane</text></g>
+                                <g><text x="12" y="@(y + 25)">@lane.Label</text></g>
                             }
-                            @foreach (var block in lane)
+                            @foreach (var block in visible[lane])
                             {
                                 <rect x="@X(block.Start)" y="@(y + 13)" width="@Math.Max(2, X(block.End) - X(block.Start))" height="19"
                                       rx="3" fill="@Color(block)" opacity="@(block.Start <= Time ? "1" : ".45")"
@@ -66,9 +97,15 @@ else
     [Parameter, EditorRequired] public IReadOnlyList<ExperimentInterval> Intervals { get; set; } = [];
     [Parameter, EditorRequired] public IReadOnlyDictionary<string, string> Colors { get; set; } = null!;
     [Parameter, EditorRequired] public IReadOnlyDictionary<string, string> GroupColors { get; set; } = null!;
+    [Parameter, EditorRequired] public IReadOnlySet<string> HiddenOperations { get; set; } = null!;
+    [Parameter] public int? SagaPartitionCount { get; set; }
     [Parameter] public int Duration { get; set; }
     [Parameter] public int Time { get; set; }
     [Parameter] public EventCallback<int> Seek { get; set; }
+
+    private sealed record Lane(string Label, string? Phase, SagaPartition? Partition);
+
+    private static Lane ToLane(ExperimentInterval item) => new(item.Lane, item.Phase, item.Partition);
 
     private int X(int time) => 365 + 621 * time / Math.Max(1, Duration);
 
