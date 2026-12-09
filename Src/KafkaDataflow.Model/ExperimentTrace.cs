@@ -8,7 +8,7 @@ public sealed record ExperimentInterval(string Lane, int Start, int End, string 
 public sealed record SagaPartition(string Topic, int Number, string ConsumerGroup);
 
 public sealed record ExperimentTrace(string Title, int Duration, IReadOnlyList<ExperimentEvent> Events,
-    IReadOnlyList<ExperimentInterval>? Intervals = null)
+    IReadOnlyList<ExperimentInterval>? Intervals = null, int? SagaPartitionCount = null)
 {
     public static ExperimentTrace FromRuns(string title, params (string Label, RunResult Result)[] runs)
     {

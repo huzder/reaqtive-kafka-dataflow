@@ -12,7 +12,7 @@
     </label>
     @if (Trace.Intervals is { Count: > 0 } intervals)
     {
-        <ExperimentChart Intervals="intervals.Where(item => Visible(item.Operation)).ToArray()"
+        <ExperimentChart Intervals="intervals" HiddenOperations="hidden" SagaPartitionCount="Trace.SagaPartitionCount"
                          Colors="colors" GroupColors="groupColors" Duration="Trace.Duration" Time="Tick" Seek="Seek" />
         @if (colors.Count > 0)
         {
