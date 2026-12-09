@@ -81,7 +81,7 @@ public static class SagaExperiment
                 action();
             }
             return new(Name(scenario.Variant), Math.Max(200, clock + scenario.Phases.Sum(phase => phase.Duration) / 5),
-                events, intervals);
+                events, intervals, scenario.Partitions);
         }
 
         private void Schedule(int time, Action action) => scheduled.Enqueue(action, (time, order++));
